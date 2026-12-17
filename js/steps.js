@@ -1,0 +1,200 @@
+/* 登録の進み具合・動画を送る・口座・報酬のページと、運営の画面。app.js から道具（o）を受け取って動く */
+window.makeSteps = function (o) {
+  "use strict";
+  const { $, $$, S, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail } = o;
+  const ja = () => S.lang === "ja";
+
+  /* ---------- 進み具合 ---------- */
+  const step = () => S.me ? S.me.step : "new";
+  const AT = { "new": 0, video: 1, review: 1, contract: 2, payout: 3, check: 3, ok: 4, no: 1 };
+  const LINK = { "new": "#/profile", video: "#/video", contract: "#/contract", payout: "#/payout", ok: "#/jobs" };
+  function list() {
+    const at = AT[step()];
+    return `<ol class="prog">${["profile", "video", "contract", "payout", "jobs"].map((k, i) => {
+      const st = i < at ? "done" : i > at ? "lock" : "now", ready = k === "contract" && S.me && S.me.contract !== "署名待ち";
+      const now = { review: "s.review", check: "s.check", no: "s.no" }[step()] || (ready ? "s.ctwait" : "");
+      const text = st === "done" ? t("s.done") : st === "lock" ? t("s.lock." + k) : now ? t(now) : t("s.now." + k);
+      const go = st === "now" && !now ? `<a class="btn" href="${LINK[step()]}">${t("s.go." + k)}</a>` : st === "now" && step() === "review" ? `<a class="go2" href="#/video">${t("s.again")}</a>` : "";
+      return `<li class="${st}"${st === "now" ? ' aria-current="step"' : ""}><i aria-hidden="true">${st === "done" ? "✓" : i + 1}</i><div><b>${t("s." + k)}</b><span>${text}</span>${go}</div></li>`; }).join("")}</ol>`;
+  }
+  function pageStart() {
+    main.innerHTML = `<div class="wrap narrow"><h1>${t("s.h")}</h1><p class="lead">${t(step() === "ok" ? "s.pok" : "s.p")}</p>${list()}${o.joined()}${S.me ? "" : `<p class="alt"><a href="#/login">${t("gate.have")}</a></p>`}</div>`;
+  }
+  // まだ開かないページに来た人に、いま何をすればよいかを見せる
+  const locked = h => { main.innerHTML = `<div class="wrap narrow"><h1>${t(h)}</h1><p class="lead">${t("s.p")}</p>${list()}</div>`; };
+  function wait() { // ログイン中なのに、自分の情報がまだ届いていない
+    main.innerHTML = o.ready() ? `<div class="wrap narrow"><div class="empty"><p>${t("err.busy")}</p><button type="button" class="btn line" id="retry">${t("retry")}</button></div></div>` : `<div class="wrap narrow"><div class="empty"><p>${t("load")}</p></div></div>`;
+    const b = $("#retry"); if (b) b.onclick = () => busy(b, async () => { await refresh(); route(true); });
+  }
+
+  /* ---------- 動画を送る。別のページを見ていても続く ---------- */
+  let up = null; // {file,url,sent,state:ready|send|stop|done}
+  const mb = n => Math.max(0.1, Math.round(n / 104857.6) / 10);
+  const typeOf = f => /^video\//.test(f.type) ? f.type : ({ mov: "video/quicktime", mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm" })[(f.name.split(".").pop() || "").toLowerCase()] || "";
+  const b64 = blob => new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = ng; r.readAsDataURL(blob); });
+  const nap = n => new Promise(r => setTimeout(r, n));
+  function dropVideo() { if (up && up.url) URL.revokeObjectURL(up.url); up = null; }
+  addEventListener("beforeunload", e => { if (up && up.state === "send") { e.preventDefault(); e.returnValue = ""; } });
+  function paint() {
+    const b = $("#bar"); if (!b || !up) return;
+    const p = Math.round(up.sent / up.file.size * 100); $("#barin").style.width = p + "%"; b.setAttribute("aria-valuenow", p);
+    $("#upt").textContent = up.state === "send" ? t("v.sending", { p }) : "";
+  }
+  async function send() {
+    const me = up, go = () => up === me && S.token;
+    me.state = "send"; me.err = ""; if (location.hash === "#/video") route(true);
+    const stop = c => { if (up !== me) return; me.state = "stop"; me.err = c; if (c === "video_again") { me.id = null; me.sent = 0; } if (location.hash === "#/video") route(true); else toast(t("v.stop")); };
+    if (!me.id) { const r = await call("videoStart", { size: me.file.size, type: typeOf(me.file) }); if (!go()) return; if (!r.ok) return stop(r.error); me.id = r.data.id; me.chunk = r.data.chunk; me.sent = 0; }
+    for (let miss = 0; ;) {
+      let data; try { data = await b64(me.file.slice(me.sent, me.sent + me.chunk)); } catch (e) { return stop("video_read"); }
+      const r = await call("videoChunk", { id: me.id, offset: me.sent, data }); if (!go()) return;
+      if (r.ok) { miss = 0; me.sent = r.data.next; paint(); if (!r.data.done) continue; break; }
+      if (r.error !== "busy" || ++miss > 3) return stop(r.error);
+      await nap(miss * 2000); if (!go()) return;
+    }
+    me.state = "done"; me.sent = me.file.size; await refresh(); if (up !== me) return;
+    toast(t("v.ok")); if (location.hash === "#/video") location.hash = "#/start"; else route(true);
+  }
+  function pageVideo() {
+    if (S.token && !S.me) return wait();
+    const st = step(), can = st === "video" || st === "review", sending = !!up && up.state === "send";
+    main.innerHTML = `<div class="wrap narrow"><p class="step"><a href="#/start">${t("s.h")}</a></p><h1>${t("v.h")}</h1><p class="lead">${t("v.p")}</p>
+      ${st === "new" ? `<div class="note"><p>${t("v.first")}</p><p class="acts left"><a class="btn" href="#/profile">${t("s.go.profile")}</a></p></div>` : !can ? `<p class="note">${t(st === "no" ? "s.no" : "v.closed")}</p>` : st === "review" && !(up && up.state !== "done") ? `<p class="note">${t("v.got")}</p>` : ""}
+      <h2>${t("v.q")}</h2><ol class="talk"><li><b>${t("v.q1")}</b><span>${t("v.q1p")}</span></li><li><b>${t("v.q2")}</b><span>${t("v.q2p")}</span></li></ol>
+      <h2>${t("v.tip")}</h2><ul class="dots">${t("v.tips").map(x => `<li>${x}</li>`).join("")}</ul>
+      ${!can ? "" : `<h2 id="sendAt">${t(st === "review" ? "v.redo" : "v.up")}</h2><p class="help">${t("v.uph")}</p>
+      <input class="vh" id="file" type="file" accept="video/*"${sending ? " disabled" : ""}><label class="btn line" for="file"${sending ? " hidden" : ""}>${t(up && up.state !== "done" ? "v.other" : "v.choose")}</label>
+      ${up && up.state !== "done" ? `<div class="clip"><video src="${up.url}" controls playsinline preload="metadata"></video><p class="fine">${esc(up.file.name)}（${mb(up.file.size)}MB）</p>
+        ${up.state === "ready" ? `<button type="button" class="btn" id="send">${t("v.send")}</button>` : `<div class="bar" id="bar" role="progressbar" aria-label="${t("v.up")}" aria-valuemin="0" aria-valuemax="100"><i id="barin"></i></div><p id="upt" role="status"></p>`}
+        ${sending ? `<p class="fine">${t("v.keep")}</p><button type="button" class="text" id="quit">${t("v.quit")}</button>` : ""}${up.state === "stop" ? `<p class="err" role="alert">${errText(up.err)}</p><button type="button" class="btn" id="send">${t(up.id ? "v.resume" : "v.resend")}</button>` : ""}</div>` : ""}<p class="err" id="fe" role="alert"></p>
+      ${sending ? "" : `<details><summary>${t("v.alt")}</summary><p>${t("v.linkp")}${t("v.linkw")}</p><form id="vf" novalidate><div class="field"><label for="video">${t("v.link")}</label><input id="video" type="url" inputmode="url" autocomplete="off" placeholder="https://drive.google.com/..." aria-describedby="ve"><p class="err" id="ve"></p></div><button class="btn line">${t("v.linkgo")}</button></form></details>`}`}</div>`;
+    if (!can) return;
+    paint();
+    $("#file").onchange = e => { const f = e.target.files[0]; if (!f) return; const bad = !typeOf(f) ? "video_type" : f.size > Core.VIDEO_MAX ? "video_big" : !f.size ? "video_read" : ""; if (bad) { $("#fe").textContent = errText(bad); return; }
+      dropVideo(); up = { file: f, url: URL.createObjectURL(f), sent: 0, state: "ready" }; if (API.demo) API.demoVideo = up.url; route(true); const b = $("#send"); if (b) b.focus(); };
+    if ($("#send")) $("#send").onclick = () => { send(); };
+    if ($("#quit")) $("#quit").onclick = () => { dropVideo(); route(true); };
+    if ($("#vf")) $("#vf").onsubmit = e => { e.preventDefault(); const i = $("#video"), bad = Core.videoProblem(i.value); $("#ve").textContent = bad ? t("e." + bad) : ""; i.setAttribute("aria-invalid", !!bad); if (bad) return i.focus();
+      busy($("button", e.target), async () => { const r = await call("videoLink", { video: i.value.trim() }); if (r.error === "stale") return; if (!r.ok) return toast(errText(r.error)); dropVideo(); await refresh(); toast(t("v.ok")); location.hash = "#/start"; }); };
+  }
+
+  /* ---------- 口座と在留カード ---------- */
+  const TYPES = { "1": "b.t1", "2": "b.t2", "4": "b.t4" };
+  let bf = {}, card = {}, edit = false, sure = 0; // 入力の途中。この画面の中だけで持ち、端末には残さない
+  function clear() { dropVideo(); bf = {}; card = {}; edit = false; admin = null; adm = null; }
+  async function shrink(f) { // カードの写真を、読める大きさのまま軽くする
+    const url = URL.createObjectURL(f); try {
+      const im = new Image(); await new Promise((ok, ng) => { im.onload = ok; im.onerror = ng; im.src = url; });
+      for (let w = 1800, q = .86; w >= 900; w -= 300, q -= .04) { const k = Math.min(1, w / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas"); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); const d = c.toDataURL("image/jpeg", q); if (d.length < 1300000) return d; }
+      return "";
+    } catch (e) { return ""; } finally { URL.revokeObjectURL(url); }
+  }
+  function pagePayout() {
+    if (S.token && !S.me) return wait();
+    const st = step(), p = S.me && S.me.payout; if (!["payout", "check", "ok"].includes(st)) return locked("b.h");
+    const back = `<p class="step"><a href="${st === "ok" ? "#/pay" : "#/start"}">${t(st === "ok" ? "y.h" : "s.h")}</a></p>`;
+    if (p && p.status !== "出し直し" && !edit) {
+      main.innerHTML = `<div class="wrap narrow">${back}<h1>${t("b.h")}</h1>${p.status === "確認中" ? `<p class="note">${t("s.check")}</p>` : ""}<dl class="facts">${[["b.bank", p.text], ["b.type", t(TYPES[p.type] || "b.t1")], ["b.number", "••••" + p.last], ["b.holder", p.holder], ...(p.nation === "other" ? [["b.visa", t("b.v." + p.visa)], ["b.until", day(p.visaUntil, "y")]] : [])].map(r => `<div><dt>${t(r[0])}</dt><dd>${esc(r[1])}</dd></div>`).join("")}</dl><div class="acts left"><button type="button" class="btn line" id="ed">${t("b.change")}</button></div></div>`;
+      $("#ed").onclick = () => { edit = true; bf = { nation: p.nation, resident: p.resident, visa: p.visa, visaUntil: p.visaUntil }; route(true); scrollTo(0, 0); }; return;
+    }
+    if (p && !bf.nation) bf = { nation: p.nation, resident: p.resident, ...bf };
+    const text = (k, help, attr) => `<div class="field" data-k="${k}"><label for="${k}">${t("b." + k)}</label>${help ? `<p class="help" id="${k}h">${help}</p>` : ""}<input id="${k}" name="${k}" type="text" autocomplete="off" value="${esc(bf[k])}" ${attr || 'maxlength="40"'} aria-describedby="${help ? k + "h " : ""}${k}e"><p class="err" id="${k}e"></p></div>`;
+    const radio = (k, opts, help) => `<fieldset class="field" data-k="${k}"><legend>${t("b." + k)}</legend>${help ? `<p class="help">${help}</p>` : ""}<div class="opts">${opts.map(([v, l]) => `<label><input type="radio" name="${k}" value="${v}"${bf[k] === v ? " checked" : ""} aria-describedby="${k}e"><span>${t(l)}</span></label>`).join("")}</div><p class="err" id="${k}e"></p></fieldset>`;
+    const num = n => `inputmode="numeric" maxlength="${n}"`, pic = k => `<div class="field" data-k="${k}"><b>${t("b." + k)}</b>${card[k] ? `<img class="card" src="${card[k]}" alt="${t("b." + k)}">` : ""}<p><input class="vh" id="${k}" type="file" accept="image/*" aria-describedby="${k}e"><label class="btn line" for="${k}">${t(card[k] ? "b.again" : "b.photo")}</label></p><p class="err" id="${k}e"></p></div>`;
+    main.innerHTML = `<div class="wrap narrow">${back}<h1>${t("b.h")}</h1><p class="lead">${t("b.p")}</p>${p && p.status === "出し直し" ? `<p class="note">${t("b.redo")}</p>` : ""}${API.demo ? `<p class="note">${t("b.demo")}</p>` : ""}
+      <form id="bf" novalidate><h2>${t("b.sec1")}</h2><details><summary>${t("b.yucho")}</summary><p>${t("b.yuchop")}</p></details>
+      <div class="two">${text("bank")}${text("bankCode", t("b.bankCodeh"), num(4))}${text("branch")}${text("branchCode", t("b.branchCodeh"), num(3))}</div>
+      ${radio("type", [["1", "b.t1"], ["2", "b.t2"], ["4", "b.t4"]])}${text("number", t("b.numberh"), num(8))}${text("holder", t("b.holderh"), 'maxlength="60"')}<p class="fine" id="kana" role="status"></p>
+      <h2>${t("b.sec2")}</h2>${radio("nation", [["jp", "b.n1"], ["special", "b.n2"], ["other", "b.n3"]])}
+      <div id="alien"${bf.nation === "other" ? "" : " hidden"}><p class="note">${t("b.cardp")}</p>${radio("visa", Core.VISAS.map(v => [v, "b.v." + v]))}<p class="fine" id="student"${bf.visa === "student" || bf.visa === "dependent" ? "" : " hidden"}>${t("b.student")}</p>
+      <div class="field" data-k="visaUntil"><label for="visaUntil">${t("b.visaUntil")}</label><input id="visaUntil" name="visaUntil" type="date" value="${esc(bf.visaUntil)}" aria-describedby="visaUntile"><p class="err" id="visaUntile"></p></div><div class="two">${pic("front")}${pic("back")}</div></div>
+      ${radio("resident", [["yes", "b.yes"], ["no", "b.no"]], t("b.residenth"))}
+      <p class="err" id="be" role="alert"></p><button class="btn" id="bgo">${t(p && p.status !== "出し直し" ? "p.upd" : "b.go")}</button>${edit ? ` <button type="button" class="text" id="bx">${t("ap.n")}</button>` : ""}</form></div>`;
+    const f = $("#bf"), K = ["bank", "bankCode", "branch", "branchCode", "type", "number", "holder", "nation", "visa", "visaUntil", "resident"], read = () => { const x = new FormData(f); K.forEach(k => bf[k] = String(x.get(k) || "").trim()); };
+    const kana = () => { const v = bf.holder ? Core.bankName(bf.holder) : ""; $("#kana").textContent = v ? t("b.kana", { v }) : ""; };
+    f.oninput = f.onchange = () => { read(); kana(); $("#alien").hidden = bf.nation !== "other"; $("#student").hidden = !["student", "dependent"].includes(bf.visa); }; kana();
+    ["front", "back"].forEach(k => $("#" + k).onchange = async e => { const file = e.target.files[0]; if (!file) return; read(); const d = await shrink(file); if (!d) { const x = $("#" + k + "e"); if (x) x.textContent = t("be.pic"); return; } card[k] = d; if (location.hash === "#/payout") { const y = scrollY; route(true); scrollTo(0, y); } });
+    if ($("#bx")) $("#bx").onclick = () => { edit = false; bf = {}; card = {}; route(true); };
+    f.onsubmit = e => { e.preventDefault(); read(); const today = new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 10), bad = Core.checkPayout(bf, today).bad.slice(), o1 = p && p.status === "確認済み" && p.nation === bf.nation && p.visa === bf.visa && p.visaUntil === bf.visaUntil;
+      if (bf.nation === "other" && !o1) ["front", "back"].forEach(k => { if (!card[k]) bad.push(k); });
+      $("#be").textContent = "";
+      $$("[data-k]", f).forEach(x => { const k = x.dataset.k, no = bad.includes(k); $("#" + k + "e").textContent = no ? t("be." + k) : ""; $$("input", x).forEach(i => i.setAttribute("aria-invalid", no)); });
+      const first = $$("[data-k]", f).find(x => bad.includes(x.dataset.k)); if (first) { $("input", first).focus(); first.scrollIntoView({ block: "center" }); return; }
+      busy($("#bgo"), async () => { const form = {}; K.forEach(k => form[k] = bf[k]); const r = await call("payout", { form, files: form.nation === "other" ? { front: card.front || "", back: card.back || "" } : {} }); if (r.error === "stale") return;
+        if (!r.ok) { const x = $("#be"); if (x) x.textContent = r.error.startsWith("payout:") ? t("err.form") : errText(r.error); return; }
+        bf = {}; card = {}; edit = false; await refresh(); toast(t(r.data.status === "確認済み" ? "b.ok" : "b.sent")); if (location.hash === "#/payout") { location.hash = S.me && S.me.step === "ok" ? (st === "ok" ? "#/pay" : "#/jobs") : "#/start"; } else route(true); }); };
+  }
+
+  /* ---------- 報酬 ---------- */
+  const worth = a => (a.off ? 0 : a.total || Core.pay(a, S.me.rank).total) + a.travel + a.adjust;
+  // いまのランクと、次のランクまであと何回か
+  function rank() {
+    const g = S.me.grow; if (!g) return ""; const n = g.next, dot = r => `<i style="background:${o.RC[r]}"></i>`, per = x => `${t("k.per", { n: money(x) })}`;
+    const row = (k, have, need, left) => `<li><div><span>${t("k." + k)}</span><b>${left ? t("k." + k + "left", { n: left, s: left === 1 ? "" : "s" }) : t("k.done")}</b></div><div class="bar" aria-hidden="true"><i style="width:${Math.min(100, have / need * 100)}%"></i></div><small>${t("k.of", { a: have, b: need })}</small></li>`;
+    return `<section class="rank"><h2 class="vh">${t("k.h")}</h2><p class="now">${dot(g.rank)}<b>${t("k.now", { r: o.rankName(g.rank) })}</b><span>${per(g.rate)}</span></p>${n ? `<h3>${t("k.next", { r: o.rankName(n.rank), n: per(n.rate) })}</h3><ul>${row("tours", g.tours, n.tours, n.left.tours)}${row("stars", g.stars, n.stars, n.left.stars)}</ul>${g.reach ? `<p class="note">${t("k.reach", { r: o.rankName(g.reach) })}</p>` : `<p class="fine">${t("k.note")}</p>`}` : `<p>${t("k.top")}</p>`}
+      <details><summary>${t("k.all")}</summary><ul class="ranks">${t("a.r").map(r => `<li${r[0] === g.rank ? ' aria-current="true"' : ""}>${dot(r[0])}<b>${o.rankName(r[0])}</b><span>${r[0] === g.rank ? `<em>${t("k.here")}</em>` : ""}${r[1]}</span><strong>${r[2]}<small>${t("a.yen")}</small></strong></li>`).join("")}</ul></details></section><section class="refer"><h2>${t("k.ref")}</h2><dl class="plus">${t("k.refl").map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join("")}</dl><p class="fine">${t("k.refh")}</p></section>`;
+  }
+  function pagePay() {
+    if (S.token && !S.me) return wait();
+    if (step() !== "ok") return locked("y.h");
+    const by = {}; S.me.apps.filter(a => a.status === "確定").forEach(a => { const k = a.paid || a.date.slice(0, 7); (by[k] = by[k] || []).push(a); });
+    const m = k => ja() ? `${+k.slice(0, 4)}年${+k.slice(5)}月分` : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(k + "-01T00:00:00Z"));
+    main.innerHTML = `<div class="wrap narrow"><h1>${t("y.h")}</h1>${rank()}<h2>${t("y.list")}</h2><p>${t("y.p")}</p>${Object.keys(by).sort().reverse().map(k => { const l = by[k].sort((a, b) => a.date.localeCompare(b.date)), paid = l.every(a => a.paid);
+      return `<section class="month"><h2>${m(k)}</h2><p class="meta">${t(paid ? "y.paid" : "y.due", { d: day(Core.payDate(k + "-01"), "y") })}</p><ul class="sum">${l.map(a => `<li><span>${day(a.date)} ${esc(L(T(a.tour)))}${a.travel ? `<small>${t("y.travel", { n: money(a.travel) })}</small>` : ""}${a.off ? `<small>${t("y.off")}</small>` : ""}${a.adjust ? `<small>${t("y.adjust", { n: money(a.adjust) })}</small>` : ""}${!a.past ? `<small>${t("y.plan")}</small>` : ""}</span><b>${money(worth(a))}</b></li>`).join("")}<li class="total"><span>${t("y.total")}</span><b>${money(l.reduce((n, a) => n + worth(a), 0))}</b></li></ul></section>`; }).join("") || `<p class="note">${t("y.none")}</p>`}
+      <h2>${t("b.h")}</h2><p>${S.me.payout ? esc(S.me.payout.text) + " ••••" + esc(S.me.payout.last) : ""}</p><p><a href="#/payout">${t("y.bank")}</a></p></div>`;
+  }
+  function report(a) {
+    dialog(`<h2 id="dlgH">${t("r.h")}</h2><p>${esc(L(T(a.tour)))} ${day(a.date)}</p><form id="rf" novalidate><div class="field"><label for="rt">${t("r.travel")}</label><p class="help" id="rth">${t("r.travelh")}</p><input id="rt" type="text" inputmode="numeric" maxlength="5" value="${a.travel || ""}" aria-describedby="rth rte"><p class="err" id="rte"></p></div><div class="field gap"><label for="rn">${t("r.note")}</label><textarea id="rn" rows="4" maxlength="600" placeholder="${t("r.noteh")}"></textarea></div><div class="acts"><button type="button" class="btn line" data-x>${t("ap.n")}</button><button class="btn">${t("r.go")}</button></div></form>`, d => $("#rf", d).onsubmit = e => { e.preventDefault(); const i = $("#rt", d), v = i.value.normalize("NFKC").trim(); if (v && (!/^\d+$/.test(v) || +v > 1000)) { $("#rte", d).textContent = t("err.travel"); return i.focus(); }
+      busy($("button.btn:not([data-x])", d), async () => { const r = await call("report", { appId: a.appId, travel: v || "0", note: $("#rn", d).value }); if (r.error === "stale") return; if (!r.ok) { $("#rte", d).textContent = errText(r.error); return; } await refresh(); o.close(); route(true); toast(t("r.ok")); }); });
+  }
+
+  /* ---------- 運営の画面（日本語だけ） ---------- */
+  let admin = null, adm = null, tab = "guides";
+  const sess = { get: () => { try { return sessionStorage.getItem("og_admin"); } catch (e) { return null; } }, set: v => { try { v ? sessionStorage.setItem("og_admin", v) : sessionStorage.removeItem("og_admin"); } catch (e) {} } };
+  const STEP = { video: "動画待ち", review: "動画の審査", contract: "契約書", payout: "口座待ち", check: "口座の確認", ok: "案件に応募できる", no: "見送り" };
+  const V = { permanent: "永住者", spouse: "配偶者など・定住者", student: "留学", dependent: "家族滞在", working: "就労の在留資格", holiday: "ワーキングホリデー・特定活動", other: "そのほか" };
+  async function ad(a, p) { const r = await API.call(a, { admin: admin, ...p }); if (!r.ok && r.error === "admin") { admin = null; adm = null; sess.set(null); if (location.hash === "#/admin") route(true); } return r; }
+  async function load() { const r = await ad("adminList"); if (r.ok) adm = r.data; else if (r.error !== "admin") { adm = { error: 1 }; } if (location.hash === "#/admin" && !o.open()) route(true); }
+  const driveId = u => (String(u).match(/\/file\/d\/([\w-]+)/) || [])[1];
+  const pics = id => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+  function pageAdmin() {
+    if (!admin) admin = sess.get();
+    if (!admin) {
+      main.innerHTML = `<div class="wrap narrow" lang="ja"><h1>運営の画面</h1><p class="lead">運営のメールアドレスに、6けたの番号を送ります。</p>${API.demo ? '<p class="note">見本ではメールは届きません。番号は 000000 です。</p>' : ""}<form id="af" novalidate><button type="button" class="btn line" id="ac">番号を送る</button><div class="field gap"><label for="an">6けたの番号</label><input id="an" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-describedby="ane"><p class="err" id="ane" role="alert"></p></div><button class="btn">開く</button></form></div>`;
+      $("#ac").onclick = e => busy(e.currentTarget, async () => { const r = await API.call("adminCode", {}); toast(r.ok ? "番号を送りました。15分以内に入れてください。" : errText(r.error)); });
+      $("#af").onsubmit = e => { e.preventDefault(); const c = $("#an").value.normalize("NFKC").replace(/\D/g, ""); if (c.length !== 6) { $("#ane").textContent = "6けたの数字を入れてください。"; return $("#an").focus(); } busy($("#af .btn:not(.line)"), async () => { const r = await API.call("adminLogin", { code: c }); if (!r.ok) { $("#ane").textContent = errText(r.error); return; } admin = r.data.admin; sess.set(admin); adm = null; route(true); }); }; return;
+    }
+    if (!adm) { main.innerHTML = `<div class="wrap" lang="ja"><h1 class="title">運営の画面</h1><div class="empty"><p>読み込んでいます</p></div></div>`; load(); return; }
+    if (adm.error) { main.innerHTML = `<div class="wrap" lang="ja"><h1 class="title">運営の画面</h1><div class="empty"><p>読み込めませんでした。</p><button type="button" class="btn line" id="re">もう一度読み込む</button></div></div>`; $("#re").onclick = () => { adm = null; route(true); }; return; }
+    const act = g => g.step === "review" || g.step === "check" || (g.step === "contract" && g.contract !== "署名待ち"), n = { guides: adm.guides.filter(act).length, apps: adm.apps.filter(a => a.status === "確認中").length, bookings: adm.bookings.filter(b => b.status === "要確認").length };
+    main.innerHTML = `<div class="wrap admin" lang="ja"><h1 class="title">運営の画面</h1><nav class="tabs" aria-label="運営の画面">${[["guides", "ガイド"], ["apps", "応募"], ["bookings", "予約"]].map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${k === tab}">${l}${n[k] ? `<i>${n[k]}</i>` : ""}</button>`).join("")}</nav>
+      <p class="acts left"><button type="button" class="text" id="re">読み直す</button><button type="button" class="text" id="aout">この画面から出る</button></p>${{ guides, apps, bookings }[tab]()}</div>`;
+    $$("[data-t]").forEach(b => b.onclick = () => { tab = b.dataset.t; route(true); $(`[data-t="${tab}"]`).focus(); }); $("#re").onclick = () => { adm = null; route(true); }; $("#aout").onclick = () => { admin = null; adm = null; sess.set(null); location.hash = "#/start"; };
+    $$("[data-do]").forEach(b => b.onclick = () => DO[b.dataset.do](b.dataset.id, b));
+  }
+  const none = s => `<p class="empty">${s}</p>`;
+  function guides() {
+    if (!adm.guides.length) return none("まだ登録した人がいません。");
+    const rank = { review: 0, check: 1, contract: 2, payout: 3, video: 4, ok: 5, no: 6 }, en = { daily: "日常会話", work: "仕事で使う", native: "母語くらい" }, ex = { none: "経験なし", some: "少しある", pro: "有料20回以上か通訳案内士（申告）" };
+    return `<ul class="alist">${[...adm.guides].sort((a, b) => rank[a.step] - rank[b.step]).map(g => { const id = `data-id="${esc(g.gid)}"`, p = g.payout;
+      const todo = g.step === "review" ? `<button type="button" class="btn" data-do="pass" ${id}>合格にする</button><button type="button" class="btn line" data-do="reject" ${id}>見送りにする</button>` : g.step === "contract" ? `<button type="button" class="btn${g.contract === "署名待ち" ? " line" : ""}" data-do="contract" ${id}>${g.contract === "署名待ち" ? "契約書を出し直す" : "契約書を出す"}</button>` : g.step === "check" ? `<button type="button" class="btn" data-do="cardok" ${id}>${p.nation === "other" ? "在留カードを確認した" : "答えを確認した"}</button><button type="button" class="btn line" data-do="cardng" ${id}>出し直してもらう</button>` : "";
+      return `<li><div class="ahead"><h2>${esc(g.name)}</h2><span class="st${todo ? " s0" : ""}">${STEP[g.step]}${g.step === "contract" && g.contract === "署名待ち" ? "（署名待ち）" : ""}</span></div><p class="meta">${esc(g.station)}<span>${g.age === "20+" ? "20歳以上" : "18・19歳"}</span><span>英語 ${en[g.english] || ""}</span><span>${ex[g.experience] || ""}</span><span>${esc(g.rank)}ランク</span></p>${g.grow ? `<p class="meta">有料ツアー ${g.grow.tours}回<span>★5レビュー ${g.grow.stars}件</span>${g.grow.reach ? `<span>${g.grow.reach}に上がる条件を満たしています</span>` : ""}</p><p><button type="button" class="text" data-do="grow" ${id}>★5の数を入れる</button></p>` : ""}${g.languages ? `<p class="meta">ほかの言語：${esc(g.languages)}</p>` : ""}${g.note ? `<p>${esc(g.note)}</p>` : ""}
+        ${g.video ? `<p><button type="button" class="btn line" data-do="video" ${id}>動画を見る</button></p>` : ""}${p ? `<p class="meta">${p.nation === "other" ? "在留資格：" + esc(V[p.visa] || "") + "、期限 " + esc(p.visaUntil) : p.nation === "special" ? "特別永住者" : "日本国籍"}${p.resident === "no" ? "<span>日本に住んで1年未満（税金を先に確かめる）</span>" : ""}</p>` : ""}${g.step === "check" && API.demo ? '<p class="meta">見本では、カードの写真は残しません。</p>' : g.step === "check" ? `<p class="acts left">${["front", "back"].map((k, i) => p[k] ? `<a href="${esc(pics(p[k]))}" target="_blank" rel="noopener noreferrer">在留カード・${i ? "裏" : "表"}を開く</a>` : "").join("")}</p>` : ""}${todo ? `<div class="acts left">${todo}</div>` : ""}</li>`; }).join("")}</ul>`;
+  }
+  function apps() { return adm.apps.length ? `<ul class="alist">${adm.apps.map(a => `<li><div class="ahead"><h2>${esc(T(a.tour).ja)}</h2><span class="st${a.off ? "" : a.status === "確定" ? " s1" : " s0"}">${a.off ? "中止" : a.status}</span></div><p>${day(a.date)} ${span(a)}、${esc(a.name)} さん</p>${a.status === "確認中" ? `<div class="acts left"><button type="button" class="btn" data-do="confirm" data-id="${esc(a.id)}">担当に決める</button></div>` : ""}</li>`).join("")}</ul>` : none("これからの応募はありません。"); }
+  function bookings() { return `${API.demo ? '<p class="note">見本の予約です。本番では、Viator・GetYourGuide のメールと自社サイトの予約がここに並びます。</p>' : ""}` + (adm.bookings.length ? `<ul class="alist">${adm.bookings.map(b => `<li><div class="ahead"><h2>${b.tour && T(b.tour) ? esc(T(b.tour).ja) : "ツアー不明"}</h2><span class="st${b.status === "要確認" ? " s0" : b.status === "確定" ? " s1" : ""}">${esc(b.status)}</span></div><p>${b.date ? day(b.date) : "日付不明"} ${esc(b.start)}、${b.guests || "?"}名（${esc(b.source)}）</p><p class="meta">${esc(b.name) || "お名前は読み取れず"}<span>${esc(b.ref)}</span></p><p class="meta">担当：${b.guides.length ? esc(b.guides.join("、")) : "まだ"}${b.need > b.guides.length ? `（あと${b.need - b.guides.length}名）` : ""}</p>${b.memo ? `<p class="err">${esc(b.memo)}</p>` : ""}</li>`).join("")}</ul>` : none("これからの予約はありません。")); }
+  function ask(h, p, yes, fn, extra) { dialog(`<div lang="ja"><h2 id="dlgH">${h}</h2>${p}${extra || ""}<p class="err" id="ae" role="alert"></p><div class="acts"><button type="button" class="btn line" data-x>戻る</button><button type="button" class="btn" id="y">${yes}</button></div></div>`, d => $("#y", d).onclick = e => busy(e.currentTarget, async () => { const r = await fn(d); if (!r) return; if (!r.ok) { const x = $("#ae", d); if (x) x.textContent = errText(r.error); return; } o.close(); adm = null; route(true); if (r.say) toast(r.say); })); }
+  const who = id => adm.guides.find(g => g.gid === id);
+  const DO = {
+    video: id => { const g = who(id), d = driveId(g.video), demo = API.demo && d; dialog(`<div lang="ja"><h2 id="dlgH">${esc(g.name)} さんの動画</h2>${demo ? (API.demoVideo ? `<video class="clipv" src="${API.demoVideo}" controls playsinline></video>` : "<p>見本では動画を残さないので、ここでは再生できません。</p>") : d ? `<iframe class="clipv" src="https://drive.google.com/file/d/${d}/preview" allow="fullscreen" title="動画"></iframe><p class="fine">映らないときは、下のリンクで開いてください。届いてすぐは、ドライブの準備に数分かかります。</p>` : "<p>リンクで届いた動画です。</p>"}${demo ? "" : `<p><a href="${/^https:\/\//.test(g.video) ? esc(g.video) : "#/admin"}" target="_blank" rel="noopener noreferrer">別の画面で開く</a></p>`}<div class="acts"><button type="button" class="btn line" data-x>閉じる</button></div></div>`); },
+    pass: id => { const g = who(id); ask(`${esc(g.name)} さんを合格にしますか？`, "<p>合格のお知らせがメールで届きます。次は契約書です。</p>", "合格にする", d => ad("adminPass", { gid: id, rank: $("[name=rk]:checked", d).value }).then(r => ({ ...r, say: "合格にしました。次は契約書を出してください。" })), `<fieldset class="field gap"><legend>はじめのランク</legend><div class="opts"><label><input type="radio" name="rk" value="緑" checked><span>緑（ふつうはこちら）</span></label><label><input type="radio" name="rk" value="青"><span>青（有料20回以上か通訳案内士を確かめた人）</span></label></div></fieldset>`); },
+    reject: id => ask(`${esc(who(id).name)} さんを見送りにしますか？`, "<p>本人の画面に出ます。メールは送りません。</p>", "見送りにする", () => ad("adminReject", { gid: id })),
+    contract: id => { const g = who(id); ask(`${esc(g.name)} さんに契約書を出しますか？`, "<p>本人のページに出して、メールで知らせます。</p>", "契約書を出す", async () => { const r = await ad("adminContract", { gid: id }); if (!r.ok) return r; adm = null; if (r.data.signed) { o.close(); route(true); toast("もう署名済みでした。"); return null; }
+      o.close(); route(true); dialog(`<div lang="ja"><h2 id="dlgH">契約書を出しました</h2><p>${esc(g.name)} さんの署名を待ちます。期限は ${esc(r.data.until)} です。</p>${r.data.mailOk ? "" : '<p class="err">お知らせのメールを送れませんでした。メールで「契約書のページを開いてください」と伝えてください。</p>'}<div class="acts"><button type="button" class="btn" data-x>閉じる</button></div></div>`); return null; }); },
+    grow: id => { const g = who(id); ask(`${esc(g.name)} さんの★5レビュー`, "<p>予約サイトや Google で、担当したツアーについた★5の合計を入れます。本人の「報酬」のページに出ます。</p>", "保存する", d => ad("adminGrow", { gid: id, stars: $("#gs", d).value }).then(r => ({ ...r, say: "保存しました。" })), `<div class="field gap"><label for="gs">★5の合計（件）</label><input id="gs" type="text" inputmode="numeric" maxlength="4" value="${g.grow.stars}"></div>`); },
+    cardok: (id, _b, ver = who(id).payout.ver) => who(id).payout.nation !== "other" ? ask("本人に確かめましたか？", "<p>国籍などの答えが、前と変わっています。日本国籍か特別永住者であることを、本人に確かめてから押してください。</p>", "確認した", () => ad("adminPayout", { gid: id, ok: true, ver })) : ask("在留カードを確かめましたか？", `<ul class="dots"><li>名前と顔が本人と合っている</li><li>期限が、入力された日付と同じ（${esc(who(id).payout.visaUntil)}）</li><li>この仕事ができる資格か、裏に「資格外活動許可」がある</li></ul><p>押すとカードの写真は消え、期限だけが残ります。</p>`, "確認した", () => ad("adminPayout", { gid: id, ok: true, ver })),
+    cardng: (id, _b, ver = who(id).payout.ver) => ask("出し直してもらいますか？", "<p>本人にメールで知らせます。いまの写真は消えます。</p>", "出し直してもらう", () => ad("adminPayout", { gid: id, ok: false, ver })),
+    confirm: (id, b) => busy(b, async () => { const r = await ad("adminConfirm", { appId: id }); if (!r.ok) { if (r.error !== "admin") toast(errText(r.error)); return; } ask("このメールを送って、担当に決めますか？", `<p class="meta">あて先：${esc(r.data.to)}</p>${r.data.note ? `<p class="err">${esc(r.data.note)}</p>` : ""}<pre>${esc(r.data.subject)}\n\n${esc(r.data.body)}</pre>`, "送って決める", () => ad("adminConfirm", { appId: id, body: r.data.body }).then(x => ({ ...x, say: "担当が決まりました。" }))); })
+  };
+  return { step, list, pageStart, locked, wait, pageVideo, pagePayout, pagePay, pageAdmin, report, clear, leaveAdmin: () => { adm = null; } };
+};
