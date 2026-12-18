@@ -93,3 +93,21 @@ main{overflow-x:clip}
 .man .tel{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.man .tel a{white-space:nowrap;font-weight:700}.man pre{font:inherit;white-space:pre-wrap;background:var(--white);border:1px solid var(--line);padding:14px 16px;margin:10px 0}
 /* 運営の画面の「ランク」 */
 .admin .tabs{grid-template-columns:repeat(4,1fr)}.rsec{margin-top:36px}.rsec .rh{font-size:20px}.rsec>p{margin-top:6px;max-width:640px}.rsec h3{font-size:18px}.rsec summary{font-weight:700;min-height:44px;display:flex;align-items:center;cursor:pointer}.move{font-size:17px;color:var(--ink)}.rsec .row{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}.rsec .row p:first-child{margin-top:0}.rsec .row .text{flex:none}.rsec .empty{padding:20px 0}.alist .dots li{display:block;padding:0 0 0 1.1em;border:0}
+/* 2026-12-19 登録の進み具合を、タップで広げて見られる形に */
+.prog li{display:block}.prog .row,.prog summary{display:grid;grid-template-columns:34px 1fr;gap:14px}
+.prog summary{list-style:none;cursor:pointer;position:relative;padding-right:30px}.prog summary::-webkit-details-marker{display:none}
+.prog summary::after{content:"";position:absolute;right:6px;top:10px;width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .2s}
+.prog details[open] summary::after{transform:rotate(-135deg);top:14px}.prog summary:hover b{color:var(--red)}
+.prog .more,.prog .act{margin-left:48px}.prog .more{padding-top:12px}.prog .more>:first-child{margin-top:0}.prog .more .facts{margin-top:0}.prog .more p{margin:10px 0 0}.prog .more h3{font-size:15px;margin:0 0 6px}
+.vbox video{display:block;width:100%;max-height:420px;background:var(--ink);border-radius:var(--r)}.vbox .fine{margin-top:6px}
+.docbox{max-height:260px;overflow:auto;padding:14px 16px;background:var(--white);border:1px solid var(--line);border-radius:var(--r);font-size:14px;line-height:1.75;overscroll-behavior:contain}.docbox h1,.docbox h2,.docbox h3{font-size:15px;margin:14px 0 4px}
+dialog.wide{width:min(760px,calc(100vw - 16px));max-height:calc(100dvh - 16px);padding:18px}dialog.wide .doc{max-height:calc(100dvh - 170px);overflow:auto;font-size:15px;line-height:1.8;padding-right:4px}dialog.wide .doc h1,dialog.wide .doc h2,dialog.wide .doc h3{font-size:16px;margin:16px 0 4px}
+.hist li{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}.hist span{grid-column:1/-1;color:var(--muted)}.hist em{font-style:normal;font-weight:700;color:var(--ink)}
+/* 案件：登録が終わるまで、上にずっと残る知らせ */
+.lockbar{position:sticky;top:0;z-index:4;background:#c4540e;color:#fff}.lockbar .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:10px;padding-bottom:10px}
+.lockbar p{margin:0;font-weight:700;font-size:15px;line-height:1.5}.lockbar a{flex:none;color:#fff;font-weight:700;font-size:14px;min-height:40px;display:flex;align-items:center;padding:0 12px;border:1px solid rgba(255,255,255,.7);border-radius:var(--r);text-decoration:none}.lockbar a:hover{background:rgba(255,255,255,.12)}
+#tours{scroll-margin-top:84px}
+.nav{grid-template-columns:repeat(3,1fr)}
+.refer .refbox{margin:16px 0;padding:14px 16px;background:var(--tint);border-radius:var(--r)}.refer .refbox p{margin:0}.refer .refbox b{font-size:20px;letter-spacing:.06em;color:var(--ink);margin-left:4px}.refer .refbox .fine{margin-top:6px}.refer .link{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px!important}.refer code{font-size:13px;word-break:break-all;user-select:all}
+#proofF img.card{max-width:260px;margin:8px 0;border:1px solid var(--line);border-radius:var(--r)}
+.prog .more{min-width:0;overflow-wrap:anywhere}.hist li{grid-template-columns:minmax(0,1fr) auto}@media(max-width:360px){.prog .more,.prog .act{margin-left:0}}
