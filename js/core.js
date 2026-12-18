@@ -80,20 +80,27 @@ var Core = (function () {
     var o = {
       name: clean(p.name, 80), email: clean(p.email, 120).toLowerCase(), station: clean(p.station, 60),
       age: p.age === '18-19' ? '18-19' : p.age === '20+' ? '20+' : '',
-      english: ['daily', 'work', 'native'].indexOf(p.english) >= 0 ? p.english : '',
+      english: ['basic', 'daily', 'work', 'native'].indexOf(p.english) >= 0 ? p.english : '',
       languages: clean(p.languages, 120),
       experience: ['none', 'some', 'pro'].indexOf(p.experience) >= 0 ? p.experience : '',
+      camera: ['none', 'phone', 'pro'].indexOf(p.camera) >= 0 ? p.camera : '',
       tours: (Array.isArray(p.tours) ? p.tours : []).filter(function (t) { return Object.prototype.hasOwnProperty.call(TOURS, t); }),
       times: (Array.isArray(p.times) ? p.times : []).filter(function (t) { return ['wd_day', 'wd_night', 'we_day', 'we_night'].indexOf(t) >= 0; }),
       note: clean(p.note, 600), canWork: p.canWork === true, privacy: p.privacy === true, lang: p.lang === 'en' ? 'en' : 'ja'
     };
     var bad = [];
-    ['name', 'station', 'age', 'english', 'experience'].forEach(function (k) { if (!o[k]) bad.push(k); });
+    ['name', 'station', 'age', 'english', 'experience', 'camera'].forEach(function (k) { if (!o[k]) bad.push(k); });
     if (!EMAIL.test(o.email)) bad.push('email');
     if (!o.canWork) bad.push('canWork');
     if (!o.privacy) bad.push('privacy');
     return { value: o, bad: bad };
   }
+
+  // 「有料で20回以上・全国通訳案内士」と答えた人は、青から始められるので、証明の写真を出してもらう
+  var PROOF = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
+  function proofOk(v) { return typeof v === 'string' && v.length < 1400000 && PROOF.test(v); }
+  // 紹介コード。登録のときに表へ書いたものを使う（まだない人は、番号から同じ作り方で出す）
+  function refCode(g) { return g.refCode || 'OT' + String(g.gid || '').replace(/[^0-9a-f]/gi, '').slice(0, 8).toUpperCase(); }
 
   /* ---- 口座と在留カード ---- */
   var KANA = { 'ガ':'ｶﾞ','ギ':'ｷﾞ','グ':'ｸﾞ','ゲ':'ｹﾞ','ゴ':'ｺﾞ','ザ':'ｻﾞ','ジ':'ｼﾞ','ズ':'ｽﾞ','ゼ':'ｾﾞ','ゾ':'ｿﾞ','ダ':'ﾀﾞ','ヂ':'ﾁﾞ','ヅ':'ﾂﾞ','デ':'ﾃﾞ','ド':'ﾄﾞ','バ':'ﾊﾞ','ビ':'ﾋﾞ','ブ':'ﾌﾞ','ベ':'ﾍﾞ','ボ':'ﾎﾞ','パ':'ﾊﾟ','ピ':'ﾋﾟ','プ':'ﾌﾟ','ペ':'ﾍﾟ','ポ':'ﾎﾟ','ヴ':'ｳﾞ' };
@@ -387,9 +394,10 @@ var Core = (function () {
   }
   function waiting(g) { if (g.contract !== '署名待ち' || !g.signToken) fail('cs_none'); }
 
-  function got(ctx, g, url) {
+  // file は、このサイトから送られてドライブに入れた動画の番号。リンクで受け取ったときは空にする（本人が見られるのは、送った動画だけ）
+  function got(ctx, g, url, file) {
     if (g.status !== '動画待ち' && g.status !== '審査中') fail('video_closed'); // 送っているあいだに合否が決まった
-    ctx.db.updateGuide(g.token, { video: url, status: '審査中' });
+    ctx.db.updateGuide(g.token, { video: url, videoFile: file || '', status: '審査中' });
     if (ctx.ownerEmail) ctx.mail(ctx.ownerEmail, '【動画が届きました】' + g.name + ' さん', '動画の審査をお願いします。\n\n名前：' + g.name + '\n最寄り駅：' + g.station + '\n動画：' + url + (g.experience === 'pro' ? '\n\n有料ガイド20回以上、または全国通訳案内士と答えています。確かめられたら、合格のときに「青」を選んでください。' : '') + '\n\n運営の画面：' + (ctx.siteUrl || '') + '#/admin');
   }
   function maskPayout(po) { return po ? { status: po.status, text: po.bank + ' ' + po.branch, type: po.type, last: String(po.number).slice(-3), holder: po.holder, nation: po.nation, resident: po.resident, visa: po.visa, visaUntil: po.visaUntil } : null; }
@@ -445,7 +453,7 @@ var Core = (function () {
           marks: marks.filter(function (m) { return m.state !== '取り消し'; }).map(function (m) { return { id: m.id, name: m.name, text: markText(m), kind: m.kind, excuse: !!m.excuse, memo: m.memo, date: normDate(m.date), used: !!decided(m, marks, hist) }; }).sort(function (a, b) { return b.date.localeCompare(a.date); }).slice(0, 60)
         },
         guides: all.map(function (g) { var q = po.filter(function (x) { return x.token === g.token; })[0];
-          return { gid: g.gid, name: g.name, created: g.created, status: g.status, rank: g.rank, contract: g.contract, video: g.video, station: g.station, age: g.age, english: g.english, languages: g.languages, experience: g.experience, note: g.note, step: stepOf(g, q), grow: stepOf(g, q) === 'ok' ? grow(g, apps, ctx.now) : null, pause: paused(g, ctx.now), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), back: st[g.token] && st[g.token].orig ? { to: st[g.token].orig, left: st[g.token].left } : null, payout: q ? { status: q.status, nation: q.nation, visa: q.visa, visaUntil: q.visaUntil, resident: q.resident, front: q.front, back: q.back, ver: q.updated } : null }; }).reverse(),
+          return { gid: g.gid, name: g.name, created: g.created, status: g.status, rank: g.rank, contract: g.contract, video: g.video, station: g.station, age: g.age, english: g.english, languages: g.languages, experience: g.experience, camera: g.camera || '', proof: g.proof || '', refCode: refCode(g), note: g.note, step: stepOf(g, q), grow: stepOf(g, q) === 'ok' ? grow(g, apps, ctx.now) : null, pause: paused(g, ctx.now), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), back: st[g.token] && st[g.token].orig ? { to: st[g.token].orig, left: st[g.token].left } : null, payout: q ? { status: q.status, nation: q.nation, visa: q.visa, visaUntil: q.visaUntil, resident: q.resident, front: q.front, back: q.back, ver: q.updated } : null }; }).reverse(),
         apps: apps.filter(function (a) { return a.date >= today && ACTIVE.indexOf(a.status) >= 0; }).map(function (a) { return { id: a.id, gid: names[a.token], name: a.name, tour: a.tour, date: a.date, start: a.start, end: a.end, status: a.status, off: a.done === '中止' }; }).sort(function (a, b) { return (a.date + a.start).localeCompare(b.date + b.start); }),
         bookings: ctx.db.bookings().map(function (b) { b.tour = tourKey(b.tour); b.date = normDate(b.date); b.start = normTime(b.start); return b; }).filter(function (b) { return !b.date || b.date >= today || b.status === '要確認'; }).map(function (b) {
           var id = b.tour && b.date ? normSlot({ tour: b.tour, date: b.date, start: b.start }) : null, sl = id && slots.filter(function (s) { return s.id === id.id; })[0];
@@ -606,11 +614,14 @@ var Core = (function () {
     register: function (ctx, p) {
       if (p.website) fail('busy'); // 人には見えない欄。自動送信よけ
       var c = checkProfile(p.profile);
+      if (c.value.experience === 'pro' && !proofOk(p.proof)) c.bad.push('proof');
       if (c.bad.length) fail('profile:' + c.bad.join(','));
       checkCode(ctx, c.value.email, p.code);
       var same = ctx.db.guides().filter(function (g) { return g.email === c.value.email; })[0];
       if (same) return { token: same.token, exists: true }; // 登録済みの人。メールは確かめたので、そのままログイン
       var g = c.value; g.token = ctx.uuid(); g.gid = ctx.uuid(); g.video = ''; g.status = '動画待ち'; g.rank = '緑'; g.contract = '未'; g.created = ctx.now.toISOString();
+      g.proof = g.experience === 'pro' ? ctx.files.image('経験の証明_' + g.name, p.proof) : '';
+      var codes = ctx.db.guides().map(refCode), hex = String(g.gid).replace(/[^0-9a-f]/gi, '').toUpperCase(), n = 8; while (codes.indexOf('OT' + hex.slice(0, n)) >= 0 && n < hex.length) n += 2; g.refCode = 'OT' + hex.slice(0, n);
       ctx.db.addGuide(g);
       return { token: g.token };
     },
@@ -629,7 +640,7 @@ var Core = (function () {
       if (p.id && ctx.cache.get('upok:' + clean(p.token, 80)) === p.id) return { next: Math.floor(+p.offset), done: true }; // 最後の返事だけが途切れて、送り直されたとき
       var g = guideBy(ctx, p.token), u = JSON.parse(ctx.cache.get('up:' + g.token) || 'null'), at = Math.floor(+p.offset), data = String(p.data || '');
       if (!u || u.id !== p.id) fail('video_again');
-      var end = function () { got(ctx, g, 'https://drive.google.com/file/d/' + u.file + '/view'); ctx.cache.put('upok:' + g.token, u.id, 21600); ctx.cache.remove('up:' + g.token); return { next: u.size, done: true }; };
+      var end = function () { got(ctx, g, 'https://drive.google.com/file/d/' + u.file + '/view', u.file); ctx.cache.put('upok:' + g.token, u.id, 21600); ctx.cache.remove('up:' + g.token); return { next: u.size, done: true }; };
       if (u.file) return end(); // ドライブには入ったのに、表に書けなかったとき
       if (at !== u.next) return { next: u.next, done: false }; // 返事が途切れて送り直されたとき。続きの場所を教える
       var len = Math.floor(data.length * 3 / 4) - (data.slice(-2) === '==' ? 2 : data.slice(-1) === '=' ? 1 : 0);
@@ -637,6 +648,15 @@ var Core = (function () {
       var r = ctx.files.put(u.url, at, len, u.size, data);
       if (!r.done) { u.next = r.next == null ? at + len : r.next; ctx.cache.put('up:' + g.token, JSON.stringify(u), 21600); return { next: u.next, done: false }; }
       u.file = r.id; ctx.cache.put('up:' + g.token, JSON.stringify(u), 21600); return end();
+    },
+    // 送った動画を、本人が見る。ドライブから少しずつ受け取る
+    videoGet: function (ctx, p) {
+      // リンクで送った人が、ほかの人のファイルの番号を入れても読めないように、送った動画の番号だけを使う
+      var g = guideBy(ctx, p.token), id = String(g.videoFile || ''), at = Math.max(0, Math.floor(+p.offset) || 0);
+      if (!/^[\w-]{10,}$/.test(id) || String(g.video).indexOf('/file/d/' + id + '/') < 0) fail('no_video');
+      var k = 'vg:' + g.token + ':' + Math.floor(ctx.now.getTime() / 3600000), n = +(ctx.cache.get(k) || 0); if (n >= 400) fail('busy'); ctx.cache.put(k, String(n + 1), 3600);
+      var r = ctx.files.read(id, at, 3 * 1024 * 1024); if (!r) fail('no_video'); // 電波の弱いスマホでも1回の返事が時間内に届くよう、送るときより小さく分ける
+      return { size: r.size, type: r.type, next: at + r.len, data: r.data };
     },
     // うまく送れない人のために、リンクでも受け取る
     videoLink: function (ctx, p) {
@@ -696,13 +716,15 @@ var Core = (function () {
       var g = ctx.db.guides().filter(function (x) { return x.email === mail; })[0];
       return g ? { token: g.token } : fail('code');
     },
+    // video は、このサイトから送った動画なら 'file'、ドライブの番号が分からない前の分は 'sent'、本人がリンクで送ったならそのリンク
     me: function (ctx, p) {
       var g = guideBy(ctx, p.token), slots = {}, po = payoutOf(ctx, g); welcome(ctx, g);
+      if (!g.refCode) { g.refCode = refCode(g); ctx.db.updateGuide(g.token, { refCode: g.refCode }); } // 前から登録している人も、表で紹介コードを探せるように書いておく（同じ作り方なので、何度書いても同じ）
       slotsOf(ctx).forEach(function (s) { slots[s.id] = s; });
       var profile = checkProfile(g).value; profile.canWork = true; profile.privacy = true;
       var apps = ctx.db.apps(), marks = ctx.db.marks(), st = standing(g, apps, marks, ctx.db.hist(), ctx.now), today = jst(ctx.now).slice(0, 10);
       return {
-        profile: profile, video: g.video ? (/^https:\/\/drive\.google\.com\/file\//.test(g.video) ? 'file' : g.video) : '', status: g.status, step: stepOf(g, po), payout: maskPayout(po), rank: rankOn(g, today), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), pause: paused(g, ctx.now), grow: stepOf(g, po) === 'ok' ? grow(Object.assign({}, g, { rank: rankOn(g, today) }), apps, ctx.now) : null, back: st.orig ? { to: st.orig, left: st.left } : null, contract: g.contract === '署名済み' || (g.contract === '署名待ち' && g.signToken) ? g.contract : '未',
+        profile: profile, proof: !!g.proof, refCode: refCode(g), video: g.video ? (g.videoFile ? 'file' : /^https:\/\/drive\.google\.com\/file\//.test(g.video) ? 'sent' : g.video) : '', status: g.status, step: stepOf(g, po), payout: maskPayout(po), rank: rankOn(g, today), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), pause: paused(g, ctx.now), grow: stepOf(g, po) === 'ok' ? grow(Object.assign({}, g, { rank: rankOn(g, today) }), apps, ctx.now) : null, back: st.orig ? { to: st.orig, left: st.left } : null, contract: g.contract === '署名済み' || (g.contract === '署名待ち' && g.signToken) ? g.contract : '未',
         line: member(g) ? (ctx.lineUrl || '') : '',
         apps: apps.filter(function (a) { return a.token === g.token; }).map(function (a) {
           var s = { id: a.slotId, tour: a.tour, date: a.date, start: a.start, end: a.end, guests: parseInt(a.guests, 10) || (slots[a.slotId] || {}).guests || 0 };
@@ -718,7 +740,11 @@ var Core = (function () {
       var g = guideBy(ctx, p.token), c = checkProfile(p.profile);
       c.value.email = g.email; // メールは本人確認のかわりなので、ここでは変えない
       c.bad = c.bad.filter(function (k) { return k !== 'email'; });
+      if (c.value.experience === 'pro' && !g.proof && !proofOk(p.proof)) c.bad.push('proof');
+      if (p.proof != null && p.proof !== '' && !proofOk(p.proof)) c.bad.push('proof');
       if (c.bad.length) fail('profile:' + c.bad.join(','));
+      // 出し直した写真は新しいファイルにする。前の写真は消さずにドライブに残す（書き込みに失敗しても、どちらかは必ず残る）
+      if (c.value.experience === 'pro' && proofOk(p.proof)) c.value.proof = ctx.files.image('経験の証明_' + g.name, p.proof);
       ctx.db.updateGuide(g.token, c.value);
       return { ok: true };
     },

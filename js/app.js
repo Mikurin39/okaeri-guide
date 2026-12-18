@@ -5,6 +5,8 @@
   const store = { get(k) { try { return JSON.parse(localStorage.getItem("og_" + k)); } catch (e) { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem("og_" + k) : localStorage.setItem("og_" + k, JSON.stringify(v)); } catch (e) {} } };
   const main = $("#main"), dlg = $("#dlg");
   const S = { lang: store.get("lang") || ((navigator.language || "ja").startsWith("ja") ? "ja" : "en"), token: store.get("token"), me: null, slots: null, err: false, filter: "all", sel: new Set(store.get("sel") || []), edit: false };
+  // 前に開いたときの自分の情報と日程。Google の返事は2〜4秒かかるので、先にこれで描いて、届いたら描き直す
+  { const c = store.get("cache"); if (c && S.token && c.token === S.token) { S.me = c.me || null; S.slots = c.slots || null; } else if (c) store.set("cache", null); }
   let ct = null, ctBusy = null, gen = 0, cf = {}, ink = []; // 契約書・入力の途中・手書きの線。この画面の中だけで持ち、端末には残さない
   const t = (k, o) => { let s = STR[S.lang][k]; if (s == null) s = STR.ja[k] == null ? k : STR.ja[k]; if (o && typeof s === "string") for (const x in o) s = s.replace("{" + x + "}", o[x]); return s; };
   const yen = n => Number(n).toLocaleString("en-US");
@@ -19,7 +21,7 @@
   const ICON = {
     video: '<path d="M3 7h11v10H3zM14 10.5 21 7v10l-7-3.5"/>', profile: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-6.5 7-6.5s7 2.6 7 6.5"/>',
     start: '<path d="M5 5h14v15H5zM9 3h6v4H9zM8.5 13.5l2.5 2.5 4.5-5"/>', pay: '<path d="M4 6h16v12H4zM4 10h16M8 14.5h3"/>',
-    jobs: '<path d="M4 8h16v11H4zM9 8V5h6v3M4 13h16"/>', news: '<path d="M4 5h16v12H10l-4 3v-3H4zM8 9h8M8 13h5"/>' };
+    jobs: '<path d="M4 8h16v11H4zM9 8V5h6v3M4 13h16"/>', about: '<circle cx="12" cy="12" r="8"/><path d="M9 8.5l3 4 3-4M12 12.5V17M9.5 13.5h5M9.5 15.5h5"/>', news: '<path d="M4 5h16v12H10l-4 3v-3H4zM8 9h8M8 13h5"/>' };
 
   function toast(m) { const e = $("#toast"); e.textContent = m; e.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("on"), 5000); }
   const errText = c => { if (String(c).startsWith("say:")) return String(c).slice(4); const k = "err." + c; return STR[S.lang][k] ? t(k) : STR[S.lang]["e." + c] ? t("e." + c) : String(c).startsWith("profile:") ? t("err.form") : t("err.busy"); };
@@ -36,9 +38,10 @@
     S.err = !j.ok; if (j.ok) S.slots = j.data.slots;
     if (m && m.ok) S.me = m.data;
     if (j.ok) { const ok = new Set(S.slots.map(s => s.id)); [...S.sel].forEach(i => { if (!ok.has(i) || why(S.slots.find(s => s.id === i))) S.sel.delete(i); }); keepSel(); }
+    if (S.token && S.me && m && m.ok) store.set("cache", { token: S.token, me: S.me, slots: j.ok ? S.slots : null });
   }
   const keepSel = () => store.set("sel", [...S.sel]);
-  function logout(keep) { gen++; S.token = null; S.me = null; S.slots = []; S.sel.clear(); P.clear(); M.clear(); if (keep !== true) H.clear(); ct = null; cf = {}; ink = []; ["token", "draft", "video", "sel", "manual"].forEach(k => store.set(k, null)); }
+  function logout(keep) { gen++; S.token = null; S.me = null; S.slots = []; S.sel.clear(); P.clear(); M.clear(); if (keep !== true) H.clear(); ct = null; cf = {}; ink = []; ["token", "draft", "video", "sel", "manual", "cache"].forEach(k => store.set(k, null)); proof = ""; proofN++; if (dlg.open) dlg.close(); dlg.replaceChildren(); }
   function dialog(html, on) {
     dlg.innerHTML = html; $$("[data-x]", dlg).forEach(b => b.onclick = () => dlg.close());
     $("#toast").classList.remove("on"); if (on) on(dlg); dlg.showModal();
@@ -50,8 +53,8 @@
   function shell(cur) {
     document.documentElement.lang = S.lang;
     $("#skip").textContent = t("skip"); $("#lang").textContent = t("lang"); $("#lang").lang = S.lang === "ja" ? "en" : "ja";
-    const ab = $("#aboutLink"); ab.textContent = t("nav.about"); cur === "about" ? ab.setAttribute("aria-current", "page") : ab.removeAttribute("aria-current");
-    $("#nav").innerHTML = (P.step() === "ok" ? ["jobs", "pay", "news", "profile"] : ["start", "jobs", "news", "profile"]).map(k => `<a href="#/${k}"${cur === k ? ' aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg><span>${t("nav." + k)}</span></a>`).join("");
+    const ok = P.step() === "ok", ab = $("#aboutLink"); ab.textContent = t("nav.about"); ab.hidden = !ok; cur === "about" ? ab.setAttribute("aria-current", "page") : ab.removeAttribute("aria-current");
+    $("#nav").innerHTML = (ok ? ["start", "pay", "jobs"] : ["start", "about", "jobs"]).map(k => `<a href="${k === "jobs" && !ok ? "#tours" : "#/" + k}"${cur === k ? ' aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg><span>${t("nav." + k)}</span></a>`).join("");
     const d = $("#demo"); d.hidden = !API.demo;
     if (API.demo) { d.innerHTML = `<div class="wrap"><p>${t("demo")}</p><span>${S.me && S.me.step !== "no" ? `<button type="button" id="dGo">${t("demo." + S.me.step)}</button>` : ""}${cur === "admin" ? "" : `<a href="#/admin">${t("demo.admin")}</a>`}<button type="button" id="dRe">${t("demo.reset")}</button></span></div>`;
       if ($("#dGo")) $("#dGo").onclick = async () => { const was = S.me.step; API.advance(S.token); await refresh(); P.leaveAdmin(); if (cur !== "admin") location.hash = was === "ok" ? "#/jobs/next" : S.me.step === "ok" ? "#/jobs" : "#/start"; route(); }; $("#dRe").onclick = async () => { API.reset(); logout(); await refresh(); location.hash = "#/jobs"; route(); }; }
@@ -89,13 +92,13 @@
     if (S.token && !S.me) return P.wait();
     if (P.step() !== "ok") {
       const n = !S.me;
-      main.innerHTML = `<div class="wrap">${n ? `<section class="intro"><div><h1>${t("intro.h")}</h1><p>${t("intro.p")}</p><p class="acts left"><a class="btn" href="#/start">${t("s.begin")}</a><a href="#/about">${t("intro.more")}</a></p></div>
-      <dl>${["pay", "tr", "ok"].map(k => `<div><dt>${t("intro." + k)}</dt><dd>${t("intro." + k + "2")}</dd></div>`).join("")}</dl></section>` : ""}<${n ? "h2" : "h1"} class="title">${t("jobs.tours")}</${n ? "h2" : "h1"}><p class="gate">${t(n ? "jobs.locked" : "jobs.locked2")}${n ? "" : ` <a href="#/start">${t("s.see")}</a>`}</p><div id="list">${overview()}</div></div>`; return;
+      main.innerHTML = `<div class="lockbar"><div class="wrap"><p>${t("jobs.locked")}</p><a href="#/start">${t(n ? "s.begin" : "s.see")}</a></div></div><div class="wrap">${n ? `<section class="intro"><div><h1>${t("intro.h")}</h1><p>${t("intro.p")}</p><p class="acts left"><a class="btn" href="#/start">${t("s.begin")}</a><a href="#/about">${t("intro.more")}</a></p></div>
+      <dl>${["pay", "tr", "ok"].map(k => `<div><dt>${t("intro." + k)}</dt><dd>${t("intro." + k + "2")}</dd></div>`).join("")}</dl></section>` : ""}<${n ? "h2" : "h1"} class="title" id="tours">${t("jobs.tours")}</${n ? "h2" : "h1"}><div id="list">${overview()}</div></div>`; return;
     }
     const tabs = [["", "open"], ["next", "next"], ["past", "past"]];
     let h = "";
     h += `<h1 class="title">${t("jobs.h")}</h1><nav class="tabs" aria-label="${t("jobs.h")}">${tabs.map(([u, k]) => `<a href="#/jobs${u ? "/" + u : ""}"${u === tab ? ' aria-current="page"' : ""}>${t("tab." + k)}${k === "next" && S.me ? `<i>${S.me.apps.filter(a => !a.past && ["確認中", "確定"].includes(a.status)).length || ""}</i>` : ""}</a>`).join("")}</nav>${S.me.pause ? `<p class="note">${t("pause", { d: day(S.me.pause, "y") })}</p>` : ""}${toManual()}`;
-    h += tab ? listApps(tab) : `<div class="chips" role="group">${["all", "bar", "walk", "we"].map(f => `<button type="button" data-f="${f}" aria-pressed="${S.filter === f}">${t("f." + f)}</button>`).join("")}</div><div id="list">${listOpen()}</div>`;
+    h += tab ? listApps(tab) : `<div class="chips" role="group" id="tours">${["all", "bar", "walk", "we"].map(f => `<button type="button" data-f="${f}" aria-pressed="${S.filter === f}">${t("f." + f)}</button>`).join("")}</div><div id="list">${listOpen()}</div>`;
     main.innerHTML = `<div class="wrap">${h}</div>`;
     bindJobs();
   }
@@ -159,58 +162,57 @@
   }
 
   /* ---------- プロフィール ---------- */
+  const EN = { basic: "p.en0", daily: "p.en1", work: "p.en2", native: "p.en3" }, EX = { none: "p.x1", some: "p.x2", pro: "p.x3" }, CAM = { none: "p.cam1", phone: "p.cam2", pro: "p.cam3" };
+  // 登録の進み具合の「プロフィール」を開くと出る中身
+  function profileFacts() {
+    const p = S.me.profile, list = [["p.name", p.name], ["p.rank", esc(rankName(S.me.rank)) + (S.me.step === "ok" ? ` <a href="#/pay">${t("k.see")}</a>` : ""), 1], ["p.email", p.email], ["p.station", p.station], ["p.age", t(p.age === "20+" ? "p.a20" : "p.a18")], ["p.english", EN[p.english] ? t(EN[p.english]) : ""], ["p.langs", p.languages], ["p.exp", EX[p.experience] ? t(EX[p.experience]) : ""], ["p.proof", p.experience === "pro" ? t(S.me.proof ? "p.proofok" : "p.proofno") : ""], ["p.camf", CAM[p.camera] ? t(CAM[p.camera]) : t("p.camno")], ["p.tours", p.tours.map(k => L(T(k))).join(S.lang === "ja" ? "、" : ", ")], ["p.times", p.times.map(k => t("p." + k)).join(S.lang === "ja" ? "、" : ", ")], ["p.note", p.note]].filter(r => r[1]);
+    return `<dl class="facts">${list.map(r => `<div><dt>${t(r[0])}</dt><dd>${r[2] ? r[1] : esc(r[1])}</dd></div>`).join("")}</dl>`;
+  }
+  let proof = "", proofN = 0; // 経験の証明の写真。この画面の中だけで持ち、端末には残さない。proofN は、選び直したときに古い読み込みを捨てるための番号
   function pageProfile() {
     if (S.token && !S.me) { main.innerHTML = `<div class="wrap narrow"><div class="empty"><p>${t("err.busy")}</p><button type="button" class="btn line" id="retry">${t("retry")}</button></div></div>`; bindPick(); return; }
-    if (S.me && !S.edit) {
-      const p = S.me.profile, en = { daily: "p.en1", work: "p.en2", native: "p.en3" }, ex = { none: "p.x1", some: "p.x2", pro: "p.x3" };
-      const list = [["p.status", `<a href="#/start">${t("g." + S.me.step)}</a>`, 1], ["p.rank", esc(rankName(S.me.rank)) + (S.me.step === "ok" ? ` <a href="#/pay">${t("k.see")}</a>` : ""), 1], ["ct.row", S.me.contract === "未" ? t("ct.未") : `<a href="#/contract">${t("ct." + S.me.contract)}</a>`, 1], ["p.video", !S.me.video ? "" : S.me.video === "file" ? t("p.vfile") : `<a href="${esc(S.me.video)}" target="_blank" rel="noopener noreferrer">${esc(S.me.video)}</a>`, 1], ["p.email", p.email], ["p.station", p.station], ["p.age", t(p.age === "20+" ? "p.a20" : "p.a18")], ["p.english", t(en[p.english])], ["p.langs", p.languages], ["p.exp", t(ex[p.experience])], ["p.tours", p.tours.map(k => L(T(k))).join(S.lang === "ja" ? "、" : ", ")], ["p.times", p.times.map(k => t("p." + k)).join(S.lang === "ja" ? "、" : ", ")], ["p.note", p.note]].filter(r => r[1]);
-      main.innerHTML = `<div class="wrap narrow"><h1>${esc(p.name)}</h1><dl class="facts">${list.map(r => `<div><dt>${t(r[0])}</dt><dd>${r[2] ? r[1] : esc(r[1])}</dd></div>`).join("")}</dl><div class="acts left"><button type="button" class="btn line" id="ed">${t("p.edit")}</button><button type="button" class="text" id="out">${t("p.out")}</button></div></div>`;
-      $("#ed").onclick = () => { S.edit = true; route(); }; $("#out").onclick = () => { logout(); location.hash = "#/jobs"; toast(t("p.outok")); }; return;
-    }
     const d = S.me ? S.me.profile : store.get("draft") || {}, ck = (a, v) => (a || []).includes(v) ? " checked" : "";
     const text = (k, type, ac, help, opt, dis) => `<div class="field" data-k="${k}"><label for="${k}">${t("p." + (k === "languages" ? "langs" : k))}${opt ? ` <small>${t("p.opt")}</small>` : ""}</label>${help ? `<p class="help" id="${k}h">${help}</p>` : ""}<input id="${k}" name="${k}" type="${type}" autocomplete="${ac}" maxlength="120" value="${esc(d[k])}"${dis ? " readonly" : ""} aria-describedby="${help ? k + "h " : ""}${k}e"><p class="err" id="${k}e"></p></div>`;
     const radio = (k, lab, o, help) => `<fieldset class="field" data-k="${k}"><legend>${t(lab)}</legend>${help ? `<p class="help">${help}</p>` : ""}<div class="opts">${o.map(([v, l]) => `<label><input type="radio" name="${k}" value="${v}"${d[k] === v ? " checked" : ""}><span>${t(l)}</span></label>`).join("")}</div><p class="err" id="${k}e"></p></fieldset>`;
     const multi = (k, lab, o) => `<fieldset class="field"><legend>${t(lab)} <small>${t("p.opt")}</small></legend><div class="opts">${o.map(([v, l]) => `<label><input type="checkbox" name="${k}" value="${v}"${ck(d[k], v)}><span>${esc(l)}</span></label>`).join("")}</div></fieldset>`;
     const one = (k, l, ex) => `<div class="field one" data-k="${k}"><label><input type="checkbox" name="${k}"${d[k] ? " checked" : ""}><span>${t(l)}</span></label>${ex || ""}<p class="err" id="${k}e"></p></div>`;
-    main.innerHTML = `<div class="wrap narrow">${S.me ? "" : `<p class="step"><a href="#/start">${t("s.h")}</a></p>`}<h1>${t("p.h")}</h1><p class="lead">${t("p.p")}</p>
-      <form id="pf" novalidate>${text("name", "text", "name")}${text("email", "email", "email", S.me ? t("p.same") : t("p.emailh"), 0, !!S.me)}${text("station", "text", "off")}
-      ${radio("age", "p.age", [["20+", "p.a20"], ["18-19", "p.a18"]], t("p.ageh"))}${radio("english", "p.english", [["daily", "p.en1"], ["work", "p.en2"], ["native", "p.en3"]])}${text("languages", "text", "off", "", 1)}${radio("experience", "p.exp", [["none", "p.x1"], ["some", "p.x2"], ["pro", "p.x3"]])}
+    const had = S.me && S.me.proof, pf = `<div class="field" data-k="proof" id="proofF"${d.experience === "pro" ? "" : " hidden"}><b>${t("p.proof")}</b><p class="help" id="proofh">${t("p.proofh")}</p>${proof ? `<img class="card" src="${proof}" alt="${t("p.proof")}">` : had ? `<p class="fine">${t("p.proofok")}</p>` : ""}<p><input class="vh" id="proof" type="file" accept="image/*" aria-describedby="proofh proofe"><label class="btn line" for="proof">${t(proof || had ? "p.proofre" : "p.proofgo")}</label></p><p class="err" id="proofe"></p></div>`;
+    main.innerHTML = `<div class="wrap narrow"><p class="step"><a href="#/start">${t("s.h")}</a></p><h1>${t("p.h")}</h1><p class="lead">${t(S.me ? "p.pedit" : "p.p")}</p>
+      <form id="pf" novalidate data-lang="${S.lang}" data-who="${esc(S.token || "")}">${text("name", "text", "name")}${text("email", "email", "email", S.me ? t("p.same") : t("p.emailh"), 0, !!S.me)}${text("station", "text", "off")}
+      ${radio("age", "p.age", [["20+", "p.a20"], ["18-19", "p.a18"]], t("p.ageh"))}${radio("english", "p.english", [["basic", "p.en0"], ["daily", "p.en1"], ["work", "p.en2"], ["native", "p.en3"]], t("p.englishh"))}${text("languages", "text", "off", "", 1)}${radio("experience", "p.exp", [["none", "p.x1"], ["some", "p.x2"], ["pro", "p.x3"]])}${pf}
+      ${radio("camera", "p.camera", [["none", "p.cam1"], ["phone", "p.cam2"], ["pro", "p.cam3"]], t("p.camerah"))}
       ${multi("tours", "p.tours", Object.keys(Core.TOURS).map(k => [k, L(T(k))]))}${multi("times", "p.times", ["wd_day", "wd_night", "we_day", "we_night"].map(k => [k, t("p." + k)]))}
       <div class="field"><label for="note">${t("p.note")} <small>${t("p.opt")}</small></label><textarea id="note" name="note" rows="4" maxlength="600">${esc(d.note)}</textarea></div>
-      ${one("canWork", "p.work")}${one("privacy", "p.priv", `<a class="sub" href="#/privacy">${t("p.privl")}</a>`)}
+      ${S.me ? "" : one("canWork", "p.work") + one("privacy", "p.priv", `<a class="sub" href="#/privacy">${t("p.privl")}</a>`)}
       <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
-      <button class="btn">${t(S.me ? "p.upd" : "p.save")}</button></form>${S.me ? "" : `<p class="alt"><a href="#/login">${t("gate.have")}</a></p>`}</div>`;
-    const f = $("#pf"), read = () => { const x = new FormData(f), o = {}; ["name", "email", "station", "age", "english", "languages", "experience", "note"].forEach(k => o[k] = x.get(k) || ""); o.tours = x.getAll("tours"); o.times = x.getAll("times"); o.canWork = f.canWork.checked; o.privacy = f.privacy.checked; o.lang = S.lang; return o; };
-    if (!S.me) f.oninput = () => store.set("draft", read());
-    f.onsubmit = e => { e.preventDefault(); const o = read(), bad = Core.checkProfile(o).bad;
-      $$("[data-k]", f).forEach(b => { const k = b.dataset.k, x = bad.includes(k); $("#" + k + "e").textContent = x ? t("e." + k) : ""; $$("input", b).forEach(i => i.setAttribute("aria-invalid", x)); });
-      if (bad.length) { $$("[data-k]", f).find(b => bad.includes(b.dataset.k)).querySelector("input").focus(); return; }
+      <button class="btn">${t(S.me ? "p.upd" : "p.save")}</button>${S.me ? ` <a class="text" href="#/start">${t("ap.n")}</a>` : ""}</form>${S.me ? "" : `<p class="alt"><a href="#/login">${t("gate.have")}</a></p>`}</div>`;
+    const f = $("#pf"), read = () => { const x = new FormData(f), o = {}; ["name", "email", "station", "age", "english", "languages", "experience", "camera", "note"].forEach(k => o[k] = x.get(k) || ""); o.tours = x.getAll("tours"); o.times = x.getAll("times"); o.canWork = S.me ? true : f.canWork.checked; o.privacy = S.me ? true : f.privacy.checked; o.lang = S.lang; return o; };
+    const keep = () => { if (!S.me) store.set("draft", read()); };
+    f.oninput = f.onchange = () => { keep(); $("#proofF").hidden = read().experience !== "pro"; };
+    // 写真を選んでも、フォームは描き直さない（入力中の内容を残す）
+    $("#proof").onchange = async e => { const file = e.target.files[0], who = S.token, n = ++proofN, sb = $("#pf button.btn"); if (!file) return; sb.disabled = true; let v; try { v = await P.shrink(file); } finally { if (n === proofN) sb.disabled = false; } if (n !== proofN || S.token !== who || !$("#proofF")) return; if (!v) { $("#proofe").textContent = t("be.pic"); return; }
+      proof = v; $("#proofe").textContent = ""; let im = $("#proofF img.card"); if (!im) { im = document.createElement("img"); im.className = "card"; im.alt = t("p.proof"); $("#proofF .help").after(im); } im.src = v; const ok = $("#proofF p.fine"); if (ok) ok.remove(); $("label[for=proof]").textContent = t("p.proofre"); };
+    f.onsubmit = e => { e.preventDefault(); const o = read(), bad = Core.checkProfile(o).bad.filter(k => !(S.me && k === "email"));
+      if (o.experience === "pro" && !proof && !had) bad.push("proof");
+      $$("[data-k]", f).forEach(b => { const k = b.dataset.k, x = bad.includes(k), er = $("#" + k + "e"); if (er) er.textContent = x ? t("e." + k) : ""; $$("input", b).forEach(i => i.setAttribute("aria-invalid", x)); });
+      if (bad.length) { const b = $$("[data-k]", f).find(b => bad.includes(b.dataset.k)); b.scrollIntoView({ block: "center" }); const i = b.querySelector("input"); if (i) i.focus({ preventScroll: true }); return; }
+      const pr = o.experience === "pro" ? proof : "";
       busy($("button.btn", f), async () => {
-        if (S.me) { const r = await call("update", { profile: o }); if (!r.ok) return toast(errText(r.error)); S.edit = false; await refresh(); route(); toast(t("p.updok")); return; }
-        await askCode(o.email, false, code => call("register", { profile: o, website: f.website.value, code }), r => t(r.data.exists ? "p.exists" : "p.ok"), "#/video");
+        if (S.me) { const r = await call("update", { profile: o, proof: pr }); if (!r.ok) return toast(errText(r.error)); proof = ""; await refresh(); location.hash = "#/start"; toast(t("p.updok")); return; }
+        await askCode(o.email, false, code => call("register", { profile: o, website: f.website.value, code, proof: pr }), r => { proof = ""; return t(r.data.exists ? "p.exists" : "p.ok"); }, "#/video");
       }); };
   }
   const RC = { "緑": "#3f8f5f", "青": "#2f5fae", "銀": "#a5a9b0", "黒": "#1f1c19", "金": "#c9a23a" }, RE = { "緑": "Green", "青": "Blue", "銀": "Silver", "黒": "Black", "金": "Gold" };
   const rankName = r => S.lang === "ja" ? r : RE[r];
 
   /* ---------- そのほか ---------- */
-  function pageNews() {
-    const it = [];
-    if (S.me) { it.push([t({ "動画待ち": "n.novideo", "登録済み": S.me.contract === "署名済み" ? "n.pass2" : "n.pass", "見送り": "n.no" }[S.me.status] || "n.reg"), "", ""]);
-      const bank = S.me.payout && [t({ "確認済み": "n.bankok", "確認中": "n.bankwait", "出し直し": "n.bankng" }[S.me.payout.status]), "", S.me.payout.status === "出し直し" ? `<a class="btn" href="#/payout">${t("s.go.payout")}</a>` : ""];
-      if (S.me.contract !== "未") it.unshift([t(S.me.contract === "署名済み" ? "n.ctok" : "n.ct"), "", S.me.contract === "署名済み" ? "" : `<a class="btn" href="#/contract">${t("ct.open")}</a>`]);
-      if (bank) it.unshift(bank);
-      if (lineBtn()) it.unshift([t("n.lineh"), t("n.linep"), lineBtn()]);
-      [...S.me.apps].sort((a, b) => b.created.localeCompare(a.created)).slice(0, 20).forEach(a => it.push([t({ "確認中": "n.app", "確定": "n.ok", "見送り": "n.no", "取り消し": "n.can" }[a.status]), `${L(T(a.tour))} ${day(a.date)} ${span(a)}`, ""])); }
-    main.innerHTML = `<div class="wrap narrow"><h1>${t("n.h")}</h1>${it.length ? `<ul class="news">${it.map(x => `<li><b>${x[0]}</b>${x[1] ? `<span>${esc(x[1])}</span>` : ""}${x[2]}</li>`).join("")}</ul>` : `<p class="lead">${t("n.none")}</p>`}<h2>${t("n.contact")}</h2><p>${t("n.contactp")}<br>${mail()}</p></div>`;
-  }
   function operator() { const o = CONFIG.OPERATOR, v = x => x ? esc(x) : `<em>${t("op.todo")}</em>`; return `<h2>${t("op.h")}</h2><dl class="facts"><div><dt>${t("op.name")}</dt><dd>${v(o.name)}</dd></div><div><dt>${t("op.rep")}</dt><dd>${v(o.rep)}</dd></div><div><dt>${t("op.addr")}</dt><dd>${v(o.address)}</dd></div><div><dt>${t("op.mail")}</dt><dd>${mail()}</dd></div></dl>`; }
   function pageAbout() {
     main.innerHTML = `<div class="wrap narrow"><h1>${t("a.h")}</h1><p class="lead">${t("a.p")}</p><p class="note">${t("a.few")}</p>
       <h2>${t("a.rank")}</h2><p>${t("a.rankp")}</p><ul class="ranks">${t("a.r").map(r => `<li><i style="background:${RC[r[0]]}"></i><b>${rankName(r[0])}</b><span>${r[1]}</span><strong>${r[2]}<small>${t("a.yen")}</small></strong></li>`).join("")}</ul>
       <h2>${t("a.plus")}</h2><dl class="plus">${t("a.pl").map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join("")}</dl><p class="fine">${t("a.ex")}</p>
       <h2>${t("a.steps")}</h2><ol class="steps">${t("a.s").map(r => `<li><b>${r[0]}</b><span>${r[1]}</span></li>`).join("")}</ol>
-      <h2>${t("a.faq")}</h2>${t("a.q").map(r => `<details><summary>${r[0]}</summary><p>${r[1]}</p></details>`).join("")}${operator()}<p class="acts left"><a class="btn" href="#/${P.step() === "ok" ? "jobs" : "start"}">${t(P.step() === "ok" ? "a.cta" : "s.begin")}</a></p></div>`;
+      <h2>${t("a.faq")}</h2>${t("a.q").map(r => `<details><summary>${r[0]}</summary><p>${r[1]}</p></details>`).join("")}<p><a href="#faq">${t("a.more")}</a></p>${operator()}<p class="acts left"><a class="btn" href="#/${P.step() === "ok" ? "jobs" : "start"}">${t(P.step() === "ok" ? "a.cta" : "s.begin")}</a></p></div>`;
   }
   function pagePrivacy() { main.innerHTML = `<div class="wrap narrow"><h1>${t("pr.h")}</h1><ul class="dots">${t("pr.b").map(x => `<li>${x}</li>`).join("")}</ul>${operator()}</div>`; }
   function pageLogin() {
@@ -304,7 +306,7 @@
           dlg.close(); location.hash = S.back || (S.me && S.me.step === "video" && next) || (S.me && S.me.step !== "ok" ? "#/start" : "#/jobs"); toast(done(x)); }); }; });
   }
 
-  const P = makeSteps({ joined: () => toManual() ? `${lineBtn() ? `<h2>${t("n.lineh")}</h2><p>${t("n.linep")}</p><p class="acts left">${lineBtn()}</p>` : ""}${toManual()}` : "", $, $$, S, RC, rankName, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail, close: () => dlg.close(), open: () => dlg.open, ready: () => route.ready });
+  const P = makeSteps({ profileFacts: () => profileFacts(), logout: () => logout(), joined: () => toManual() ? `${lineBtn() ? `<h2>${t("n.lineh")}</h2><p>${t("n.linep")}</p><p class="acts left">${lineBtn()}</p>` : ""}${toManual()}` : "", $, $$, S, RC, rankName, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail, close: () => dlg.close(), open: () => dlg.open, ready: () => route.ready });
   const H = makeHelp({ S, esc, call, busy, main });
   const M = makeManual({ S, store, t, esc, call, main, errText });
   const lineBtn = () => S.me && /^https:\/\//.test(S.me.line) ? `<a class="btn line" href="${esc(S.me.line)}" target="_blank" rel="noopener">${t("n.line")}</a>` : ""; // URL は、署名が確かめられた人にだけ受け口から届く
@@ -314,10 +316,10 @@
     const h = location.hash.replace(/^#\/?/, "").split("/");
     if (h[0] === "main") return;
     if (dlg.open) dlg.close();
-    const jump = ["faq", "contact"].includes(h[0]) ? h[0] : "", back = H.hold(), p = jump ? "jobs" : h[0] || "jobs"; if (p === "admin" && stay !== true) P.leaveAdmin(); if (p !== "profile") S.edit = false; if (p === "contract" && stay !== true) ct = null;
+    const jump = ["faq", "contact", "tours"].includes(h[0]) ? h[0] : "", back = H.hold(), p = jump ? "jobs" : h[0] || "jobs"; if (p === "admin" && stay !== true) P.leaveAdmin(); if (p !== "profile") S.edit = false; if (p === "contract" && stay !== true) ct = null;
     if (["contract", "payout", "manual"].includes(p) && !S.token) S.back = "#/" + p; else if (p !== "login") S.back = null; // 契約書を読みに来た人は、ログインしたら契約書へ戻す
     shell(p === "job" ? "jobs" : p);
-    const pages = { jobs: () => h[1] === "next" || h[1] === "past" ? pageJobs(h[1]) : jobsTop(), job: () => pageJob(h[1]), start: P.pageStart, video: P.pageVideo, payout: P.pagePayout, pay: P.pagePay, admin: P.pageAdmin, profile: pageProfile, news: pageNews, about: pageAbout, privacy: pagePrivacy, contract: pageContract, login: pageLogin, manual: () => M.page(stay) };
+    const pages = { jobs: () => h[1] === "next" || h[1] === "past" ? pageJobs(h[1]) : jobsTop(), job: () => pageJob(h[1]), start: P.pageStart, video: P.pageVideo, payout: P.pagePayout, pay: P.pagePay, admin: P.pageAdmin, profile: () => { const f = $("#pf"); if (stay === true && f && f.dataset.lang === S.lang && f.dataset.who === (S.token || "") && (!S.token || S.me)) return; pageProfile(); }, news: P.pageStart, about: pageAbout, privacy: pagePrivacy, contract: pageContract, login: pageLogin, manual: () => M.page(stay) };
     (Object.prototype.hasOwnProperty.call(pages, p) ? pages[p] : jobsTop)();
     const h1 = $("h1", main); document.title = (h1 && p !== "jobs" ? h1.textContent : t("jobs.h")) + "｜Okaeri Trip";
     if (!jump) H.leave(); if (stay === true) back(); else if (jump) H.jump(jump); else { scrollTo(0, 0); if (route.ran) main.focus({ preventScroll: true }); } route.ran = true;

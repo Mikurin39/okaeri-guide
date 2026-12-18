@@ -56,7 +56,7 @@ window.makeHelp = function ({ S, esc, call, busy, main }) {
     // 描き直す前の位置と入力中の欄を覚えて、あとで戻す
     hold() {
       if (!el || !el.isConnected) return () => {};
-      const a = el.contains(document.activeElement) ? document.activeElement : null, y = el.getBoundingClientRect().top, keep = !!a || y < innerHeight / 2;
+      const a = el.contains(document.activeElement) ? document.activeElement : null, y = el.getBoundingClientRect().top, keep = !!a || (scrollY > 0 && y < innerHeight / 2); // 一番上にいる人は、一番上のまま（読み込み中の短い画面から描き直すと、途中まで下がってしまうため）
       return () => { if (!el || !el.isConnected) return; if (a) a.focus({ preventScroll: true }); if (want) go(); else if (keep) scrollBy(0, el.getBoundingClientRect().top - y); };
     },
     jump(id) { want = id; go(); const h = document.getElementById(id + "H"); if (h) h.focus({ preventScroll: true }); },

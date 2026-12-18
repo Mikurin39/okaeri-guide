@@ -7,21 +7,89 @@ window.makeSteps = function (o) {
   /* ---------- 進み具合 ---------- */
   const step = () => S.me ? S.me.step : "new";
   const AT = { "new": 0, video: 1, review: 1, contract: 2, payout: 3, check: 3, ok: 4, no: 1 };
-  const LINK = { "new": "#/profile", video: "#/video", contract: "#/contract", payout: "#/payout", ok: "#/jobs" };
+  const LINK = { "new": "#/profile", video: "#/video", contract: "#/contract", payout: "#/payout", ok: "#tours" };
+  const KEYS = ["profile", "video", "contract", "payout", "jobs"], opened = new Set(); // 開いている段。描き直しても閉じないように覚えておく
+  const applied = () => S.me ? S.me.apps.filter(a => a.status !== "取り消し") : [];
+  // 段をタップしたときに広がる中身。入れたもの・送ったものを、あとから見て直せる
+  function more(k) {
+    const m = S.me; if (!m) return "";
+    if (k === "profile") return `${o.profileFacts()}<p class="acts left"><a class="btn line" href="#/profile">${t("s.pedit")}</a></p>`;
+    if (k === "video") {
+      if (!m.video) return "";
+      const v = m.video === "file" ? `<div class="vbox" id="vbox">${vurl ? `<video src="${vurl}" controls playsinline preload="metadata"></video>` : `<button type="button" class="btn line" id="vplay">${t("s.vplay")}</button><p class="fine" id="vst" role="status"></p>`}</div>`
+        : m.video === "sent" ? `<p>${t("v.got")}</p>` : `<p>${t("s.vlink")}<br><a href="${esc(m.video)}" target="_blank" rel="noopener noreferrer">${esc(m.video)}</a></p>`;
+      return v + (step() === "review" ? `<p class="fine">${t("s.vhow")}</p>` : "");
+    }
+    if (k === "contract") {
+      if (m.contract === "署名済み") return `<p>${t("s.ctpdf")}</p><p><a href="#/contract">${t("s.ctopen")}</a></p>`;
+      if (m.contract === "署名待ち") return `<div class="docbox" id="docbox" tabindex="0" aria-label="${t("s.contract")}"><p class="fine">${t("load")}</p></div><p class="acts left"><button type="button" class="btn line" id="docfull">${t("s.ctfull")}</button></p>`;
+      return "";
+    }
+    if (k === "payout") {
+      const p = m.payout; if (!p) return "";
+      return `<dl class="facts">${[["b.bank", p.text], ["b.number", "••••" + p.last], ["b.holder", p.holder]].map(r => `<div><dt>${t(r[0])}</dt><dd>${esc(r[1])}</dd></div>`).join("")}</dl><p><a href="#/payout">${t("s.bedit")}</a></p>`;
+    }
+    if (k === "jobs") {
+      const a = applied().sort((x, y) => (y.date + y.start).localeCompare(x.date + x.start));
+      if (!a.length) return step() === "ok" ? `<p class="fine">${t("s.histnone")}</p>` : "";
+      return `<h3>${t("s.hist")}</h3><ul class="hist">${a.map(x => `<li><span>${day(x.date, "y")} ${esc(span(x))}</span><b>${esc(L(T(x.tour)))}</b><em>${x.off ? t("y.off") : t("st." + x.status)}</em></li>`).join("")}</ul><p><a href="#/jobs/next">${t("s.histall")}</a></p>`;
+    }
+    return "";
+  }
   function list() {
     const at = AT[step()];
-    return `<ol class="prog">${["profile", "video", "contract", "payout", "jobs"].map((k, i) => {
-      const st = i < at ? "done" : i > at ? "lock" : "now", ready = k === "contract" && S.me && S.me.contract !== "署名待ち";
+    return `<ol class="prog">${KEYS.map((k, i) => {
+      let st = i < at ? "done" : i > at ? "lock" : "now"; if (k === "jobs" && st === "now" && applied().length) st = "done"; // 1回でも応募したら終わり
+      const ready = k === "contract" && S.me && S.me.contract !== "署名待ち";
       const now = { review: "s.review", check: "s.check", no: "s.no" }[step()] || (ready ? "s.ctwait" : "");
-      const text = st === "done" ? t("s.done") : st === "lock" ? t("s.lock." + k) : now ? t(now) : t("s.now." + k);
-      const go = st === "now" && !now ? `<a class="btn" href="${LINK[step()]}">${t("s.go." + k)}</a>` : st === "now" && step() === "review" ? `<a class="go2" href="#/video">${t("s.again")}</a>` : "";
-      return `<li class="${st}"${st === "now" ? ' aria-current="step"' : ""}><i aria-hidden="true">${st === "done" ? "✓" : i + 1}</i><div><b>${t("s." + k)}</b><span>${text}</span>${go}</div></li>`; }).join("")}</ol>`;
+      const text = st === "done" ? t(k === "jobs" ? "s.applied" : "s.done") : st === "lock" ? t("s.lock." + k) : now ? t(now) : t("s.now." + k);
+      const go = st === "now" && !now ? `<a class="btn" href="${LINK[step()]}">${t("s.go." + k)}</a>` : st === "now" && step() === "review" ? `<a class="go2" href="#/video">${t("s.again")}</a>` : k === "jobs" && st === "done" ? `<a class="go2" href="#tours">${t("s.go.jobs")}</a>` : "";
+      const head = `<i aria-hidden="true">${st === "done" ? "✓" : i + 1}</i><div><b>${t("s." + k)}</b><span>${text}</span></div>`, body = st === "lock" ? "" : more(k);
+      return `<li class="${st}"${st === "now" ? ' aria-current="step"' : ""}>${body ? `<details data-k="${k}"${opened.has(k) ? " open" : ""}><summary>${head}</summary><div class="more">${body}</div></details>` : `<div class="row">${head}</div>`}${go ? `<div class="act">${go}</div>` : ""}</li>`; }).join("")}</ol>`;
+  }
+  // 送った動画は、本人がこのサイトから見られる。ドライブから少しずつ受け取って、この画面の中だけで再生する
+  let vurl = "", vbusy = false;
+  async function playVideo() {
+    if (vbusy) return; vbusy = true; const st = () => $("#vst"), who = S.token;
+    try {
+      if (API.demo) { if (!API.demoVideo) { if (st()) st().textContent = t("s.vdemo"); return; } vurl = API.demoVideo; }
+      else {
+        const parts = []; let at = 0, size = 1, type = "video/mp4";
+        while (at < size) {
+          const r = await call("videoGet", { offset: at }); if (S.token !== who) return;
+          if (!r.ok) { if (st()) st().textContent = t("s.vng"); return; }
+          size = r.data.size; type = r.data.type || type; at = r.data.next;
+          const bin = atob(r.data.data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); parts.push(u);
+          if (st()) st().textContent = t("s.vload", { p: Math.min(100, Math.round(at / size * 100)) });
+        }
+        vurl = URL.createObjectURL(new Blob(parts, { type }));
+      }
+      const b = $("#vbox"); if (b) { b.innerHTML = `<video src="${vurl}" controls playsinline preload="metadata"></video>`; const v = $("video", b); if (v) { v.focus(); v.play().catch(() => {}); } }
+    } finally { vbusy = false; }
+  }
+  let doc = null; // 署名を待っている契約書の文。開いたときに読む
+  async function loadDoc() {
+    const box = $("#docbox"); if (!box) return;
+    const who = S.token; // 読んでいるあいだにログアウトした人の契約書は、残さない
+    if (!doc) { const r = await call("contract", { ua: navigator.userAgent }); if (S.token !== who) return; if (!r.ok || !r.data.ja_html) { const b = $("#docbox"); if (b) b.innerHTML = `<p class="fine">${t("err.busy")}</p>`; return; } doc = r.data; }
+    const html = S.lang === "en" && doc.en_html ? doc.en_html : doc.ja_html, b = $("#docbox"); if (b) { b.lang = S.lang; b.innerHTML = html; }
+    const f = o.open() && document.querySelector("dialog.wide .doc"); if (f) f.innerHTML = html; // 大きな画面を先に開いた人にも出す
+  }
+  function bindList() {
+    $$(".prog details").forEach(d => d.ontoggle = () => { const k = d.dataset.k; d.open ? opened.add(k) : opened.delete(k); if (d.open && k === "contract") loadDoc(); });
+    if ($("#docbox") && opened.has("contract")) loadDoc();
+    const pl = $("#vplay"); if (pl) pl.onclick = () => busy(pl, playVideo);
+    const f = $("#docfull"); if (f) f.onclick = () => dialog(`<div class="full"><h2 id="dlgH">${t("s.contract")}</h2><div class="doc" lang="${S.lang}">${doc ? (S.lang === "en" && doc.en_html ? doc.en_html : doc.ja_html) : `<p>${t("load")}</p>`}</div><div class="acts"><button type="button" class="btn line" data-x>${t("ct.padClose")}</button><a class="btn" href="#/contract">${t("s.ctsign")}</a></div></div>`, d => { d.classList.add("wide"); d.addEventListener("close", () => d.classList.remove("wide"), { once: true }); });
   }
   function pageStart() {
-    main.innerHTML = `<div class="wrap narrow"><h1>${t("s.h")}</h1><p class="lead">${t(step() === "ok" ? "s.pok" : "s.p")}</p>${list()}${o.joined()}${S.me ? "" : `<p class="alt"><a href="#/login">${t("gate.have")}</a></p>`}</div>`;
+    const me = S.me;
+    main.innerHTML = `<div class="wrap narrow"><h1>${t("s.h")}</h1><p class="lead">${t(step() === "ok" ? "s.pok" : "s.p")}</p>${list()}${o.joined()}
+      <h2>${t("n.contact")}</h2><p>${t("n.contactp")}<br>${mail()}</p>${me ? `<p class="acts left"><button type="button" class="text" id="out">${t("p.out")}</button></p>` : `<p class="alt"><a href="#/login">${t("gate.have")}</a></p>`}</div>`;
+    bindList();
+    const out = $("#out"); if (out) out.onclick = () => { o.logout(); location.hash = "#/jobs"; toast(t("p.outok")); };
   }
   // まだ開かないページに来た人に、いま何をすればよいかを見せる
-  const locked = h => { main.innerHTML = `<div class="wrap narrow"><h1>${t(h)}</h1><p class="lead">${t("s.p")}</p>${list()}</div>`; };
+  const locked = h => { main.innerHTML = `<div class="wrap narrow"><h1>${t(h)}</h1><p class="lead">${t("s.p")}</p>${list()}</div>`; bindList(); };
   function wait() { // ログイン中なのに、自分の情報がまだ届いていない
     main.innerHTML = o.ready() ? `<div class="wrap narrow"><div class="empty"><p>${t("err.busy")}</p><button type="button" class="btn line" id="retry">${t("retry")}</button></div></div>` : `<div class="wrap narrow"><div class="empty"><p>${t("load")}</p></div></div>`;
     const b = $("#retry"); if (b) b.onclick = () => busy(b, async () => { await refresh(); route(true); });
@@ -56,6 +124,7 @@ window.makeSteps = function (o) {
     toast(t("v.ok")); if (location.hash === "#/video") location.hash = "#/start"; else route(true);
   }
   function pageVideo() {
+    if (vurl) { if (vurl.startsWith("blob:")) URL.revokeObjectURL(vurl); vurl = ""; } // 送り直したら、前の動画は見せない
     if (S.token && !S.me) return wait();
     const st = step(), can = st === "video" || st === "review", sending = !!up && up.state === "send";
     main.innerHTML = `<div class="wrap narrow"><p class="step"><a href="#/start">${t("s.h")}</a></p><h1>${t("v.h")}</h1><p class="lead">${t("v.p")}</p>
@@ -81,7 +150,7 @@ window.makeSteps = function (o) {
   /* ---------- 口座と在留カード ---------- */
   const TYPES = { "1": "b.t1", "2": "b.t2", "4": "b.t4" };
   let bf = {}, card = {}, edit = false, sure = 0; // 入力の途中。この画面の中だけで持ち、端末には残さない
-  function clear() { dropVideo(); bf = {}; card = {}; edit = false; admin = null; adm = null; }
+  function clear() { dropVideo(); bf = {}; card = {}; edit = false; admin = null; adm = null; if (vurl && vurl.startsWith("blob:")) URL.revokeObjectURL(vurl); vurl = ""; doc = null; opened.clear(); }
   async function shrink(f) { // カードの写真を、読める大きさのまま軽くする
     const url = URL.createObjectURL(f); try {
       const im = new Image(); await new Promise((ok, ng) => { im.onload = ok; im.onerror = ng; im.src = url; });
@@ -132,7 +201,7 @@ window.makeSteps = function (o) {
     const g = S.me.grow; if (!g) return ""; const bk = S.me.back, n = g.next, dot = r => `<i style="background:${o.RC[r]}"></i>`, per = x => `${t("k.per", { n: money(x) })}`;
     const row = (k, have, need, left) => `<li><div><span>${t("k." + k)}</span><b>${left ? t("k." + k + "left", { n: left, s: left === 1 ? "" : "s" }) : t("k.done")}</b></div><div class="bar" aria-hidden="true"><i style="width:${Math.min(100, have / need * 100)}%"></i></div><small>${t("k.of", { a: have, b: need })}</small></li>`;
     return `<section class="rank"><h2 class="vh">${t("k.h")}</h2><p class="now">${dot(g.rank)}<b>${t("k.now", { r: o.rankName(g.rank) })}</b><span>${per(g.rate)}</span></p>${S.me.nextRank ? `<p class="note">${t("k.soon", { d: day(S.me.nextFrom, "y"), r: t("k.now", { r: o.rankName(S.me.nextRank) }) })}</p>` : ""}${bk ? `<h3>${t("k.back", { r: t("k.now", { r: o.rankName(bk.to) }) })}</h3><p>${bk.left ? t("k.backp", { n: bk.left }) : S.me.nextRank ? "" : t("k.back0")}</p>` : n ? `<h3>${t("k.next", { r: o.rankName(n.rank), n: per(n.rate) })}</h3><ul>${row("tours", g.tours, n.tours, n.left.tours)}${row("stars", g.stars, n.stars, n.left.stars)}</ul>${g.reach ? `<p class="note">${t("k.reach", { r: o.rankName(g.reach) })}</p>` : `<p class="fine">${t("k.note")}</p>`}` : `<p>${t("k.top")}</p>`}
-      <details><summary>${t("k.all")}</summary><ul class="ranks">${t("a.r").map(r => `<li${r[0] === g.rank ? ' aria-current="true"' : ""}>${dot(r[0])}<b>${o.rankName(r[0])}</b><span>${r[0] === g.rank ? `<em>${t("k.here")}</em>` : ""}${r[1]}</span><strong>${r[2]}<small>${t("a.yen")}</small></strong></li>`).join("")}</ul></details></section><section class="refer"><h2>${t("k.ref")}</h2><dl class="plus">${t("k.refl").map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join("")}</dl><p class="fine">${t("k.refh")}</p></section>`;
+      <details><summary>${t("k.all")}</summary><ul class="ranks">${t("a.r").map(r => `<li${r[0] === g.rank ? ' aria-current="true"' : ""}>${dot(r[0])}<b>${o.rankName(r[0])}</b><span>${r[0] === g.rank ? `<em>${t("k.here")}</em>` : ""}${r[1]}</span><strong>${r[2]}<small>${t("a.yen")}</small></strong></li>`).join("")}</ul></details></section><section class="refer"><h2>${t("k.ref")}</h2><dl class="plus">${t("k.refl").map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join("")}</dl>${S.me.refCode ? `<div class="refbox"><p>${t("k.code")}<b>${esc(S.me.refCode)}</b></p><p class="fine">${t("k.codeh")}</p><p class="link"><code>https://okaeritrip.com/?ref=${esc(S.me.refCode)}</code><button type="button" class="btn line" id="cpy">${t("k.copy")}</button></p></div>` : ""}<p class="fine">${t("k.refh")}</p></section>`;
   }
   function pagePay() {
     if (S.token && !S.me) return wait();
@@ -142,6 +211,7 @@ window.makeSteps = function (o) {
     main.innerHTML = `<div class="wrap narrow"><h1>${t("y.h")}</h1>${rank()}<h2>${t("y.list")}</h2><p>${t("y.p")}</p>${Object.keys(by).sort().reverse().map(k => { const l = by[k].sort((a, b) => a.date.localeCompare(b.date)), paid = l.every(a => a.paid);
       return `<section class="month"><h2>${m(k)}</h2><p class="meta">${t(paid ? "y.paid" : "y.due", { d: day(Core.payDate(k + "-01"), "y") })}</p><ul class="sum">${l.map(a => `<li><span>${day(a.date)} ${esc(L(T(a.tour)))}${a.travel ? `<small>${t("y.travel", { n: money(a.travel) })}</small>` : ""}${a.off ? `<small>${t(a.gone ? "y.gone" : "y.off")}</small>` : ""}${a.adjust ? `<small>${t("y.adjust", { n: money(a.adjust) })}</small>` : ""}${!a.past ? `<small>${t("y.plan")}</small>` : ""}</span><b>${money(worth(a))}</b></li>`).join("")}<li class="total"><span>${t("y.total")}</span><b>${money(l.reduce((n, a) => n + worth(a), 0))}</b></li></ul></section>`; }).join("") || `<p class="note">${t("y.none")}</p>`}
       <h2>${t("b.h")}</h2><p>${S.me.payout ? esc(S.me.payout.text) + " ••••" + esc(S.me.payout.last) : ""}</p><p><a href="#/payout">${t("y.bank")}</a></p></div>`;
+    const c = $("#cpy"); if (c) c.onclick = async () => { try { await navigator.clipboard.writeText("https://okaeritrip.com/?ref=" + S.me.refCode); toast(t("k.copied")); } catch (e) { toast(t("k.copyng")); } };
   }
   function report(a) {
     dialog(`<h2 id="dlgH">${t("r.h")}</h2><p>${esc(L(T(a.tour)))} ${day(a.date)}</p><form id="rf" novalidate><div class="field"><label for="rt">${t("r.travel")}</label><p class="help" id="rth">${t("r.travelh")}</p><input id="rt" type="text" inputmode="numeric" maxlength="5" value="${a.travel || ""}" aria-describedby="rth rte"><p class="err" id="rte"></p></div><div class="field gap"><label for="rn">${t("r.note")}</label><textarea id="rn" rows="4" maxlength="600" placeholder="${t("r.noteh")}"></textarea></div><div class="acts"><button type="button" class="btn line" data-x>${t("ap.n")}</button><button class="btn">${t("r.go")}</button></div></form>`, d => $("#rf", d).onsubmit = e => { e.preventDefault(); const i = $("#rt", d), v = i.value.normalize("NFKC").trim(); if (v && (!/^\d+$/.test(v) || +v > 1000)) { $("#rte", d).textContent = t("err.travel"); return i.focus(); }
@@ -175,10 +245,10 @@ window.makeSteps = function (o) {
   const none = s => `<p class="empty">${s}</p>`;
   function guides() {
     if (!adm.guides.length) return none("まだ登録した人がいません。");
-    const rank = { review: 0, check: 1, contract: 2, payout: 3, video: 4, ok: 5, no: 6 }, en = { daily: "日常会話", work: "仕事で使う", native: "母語くらい" }, ex = { none: "経験なし", some: "少しある", pro: "有料20回以上か通訳案内士（申告）" };
+    const rank = { review: 0, check: 1, contract: 2, payout: 3, video: 4, ok: 5, no: 6 }, en = { basic: "簡単な会話", daily: "日常会話", work: "仕事で使う", native: "母語くらい" }, ex = { none: "経験なし", some: "少しある", pro: "有料20回以上か通訳案内士（申告）" }, cam = { none: "撮影：あまり撮らない", phone: "撮影：スマホでよく撮る", pro: "撮影：カメラ・撮影の仕事あり" };
     return `<ul class="alist">${[...adm.guides].sort((a, b) => rank[a.step] - rank[b.step]).map(g => { const id = `data-id="${esc(g.gid)}"`, p = g.payout;
       const todo = g.step === "review" ? `<button type="button" class="btn" data-do="pass" ${id}>合格にする</button><button type="button" class="btn line" data-do="reject" ${id}>見送りにする</button>` : g.step === "contract" ? `<button type="button" class="btn${g.contract === "署名待ち" ? " line" : ""}" data-do="contract" ${id}>${g.contract === "署名待ち" ? "契約書を出し直す" : "契約書を出す"}</button>` : g.step === "check" ? `<button type="button" class="btn" data-do="cardok" ${id}>${p.nation === "other" ? "在留カードを確認した" : "答えを確認した"}</button><button type="button" class="btn line" data-do="cardng" ${id}>出し直してもらう</button>` : "";
-      return `<li><div class="ahead"><h2>${esc(g.name)}</h2><span class="st${todo ? " s0" : ""}">${STEP[g.step]}${g.step === "contract" && g.contract === "署名待ち" ? "（署名待ち）" : ""}</span></div><p class="meta">${esc(g.station)}<span>${g.age === "20+" ? "20歳以上" : "18・19歳"}</span><span>英語 ${en[g.english] || ""}</span><span>${ex[g.experience] || ""}</span><span>${esc(g.rank)}ランク</span></p>${g.nextRank ? `<p class="meta">${day(g.nextFrom)} のツアーから ${esc(g.nextRank)}ランク</p>` : ""}${g.back ? `<p class="meta">${esc(g.back.to)}ランクに戻る途中。次の1つまで、あと${g.back.left}回</p>` : ""}${g.pause ? `<p class="err">${day(g.pause, "y")} まで依頼を止めています。<button type="button" class="text" data-do="resume" ${id}>解除する</button></p>` : ""}${g.grow ? `<p class="meta">有料ツアー ${g.grow.tours}回<span>★5レビュー ${g.grow.stars}件</span>${g.grow.reach ? `<span>${g.back ? "" : g.grow.reach + "に上がる条件を満たしています"}</span>` : ""}</p><p><button type="button" class="text" data-do="grow" ${id}>★5の数を入れる</button></p>` : ""}${g.languages ? `<p class="meta">ほかの言語：${esc(g.languages)}</p>` : ""}${g.note ? `<p>${esc(g.note)}</p>` : ""}
+      return `<li><div class="ahead"><h2>${esc(g.name)}</h2><span class="st${todo ? " s0" : ""}">${STEP[g.step]}${g.step === "contract" && g.contract === "署名待ち" ? "（署名待ち）" : ""}</span></div><p class="meta">${esc(g.station)}<span>${g.age === "20+" ? "20歳以上" : "18・19歳"}</span><span>英語 ${en[g.english] || ""}</span><span>${ex[g.experience] || ""}</span><span>${cam[g.camera] || "撮影：未回答"}</span><span>${esc(g.rank)}ランク</span></p>${g.experience === "pro" ? `<p class="meta">${API.demo ? "見本では、証明の写真は開けません。" : g.proof ? `<a href="${esc(pics(g.proof))}" target="_blank" rel="noopener noreferrer">経験の証明を見る</a>` : "経験の証明：まだ出ていません"}</p>` : ""}${g.refCode ? `<p class="meta">紹介コード ${esc(g.refCode)}</p>` : ""}${g.nextRank ? `<p class="meta">${day(g.nextFrom)} のツアーから ${esc(g.nextRank)}ランク</p>` : ""}${g.back ? `<p class="meta">${esc(g.back.to)}ランクに戻る途中。次の1つまで、あと${g.back.left}回</p>` : ""}${g.pause ? `<p class="err">${day(g.pause, "y")} まで依頼を止めています。<button type="button" class="text" data-do="resume" ${id}>解除する</button></p>` : ""}${g.grow ? `<p class="meta">有料ツアー ${g.grow.tours}回<span>★5レビュー ${g.grow.stars}件</span>${g.grow.reach ? `<span>${g.back ? "" : g.grow.reach + "に上がる条件を満たしています"}</span>` : ""}</p><p><button type="button" class="text" data-do="grow" ${id}>★5の数を入れる</button></p>` : ""}${g.languages ? `<p class="meta">ほかの言語：${esc(g.languages)}</p>` : ""}${g.note ? `<p>${esc(g.note)}</p>` : ""}
         ${g.video ? `<p><button type="button" class="btn line" data-do="video" ${id}>動画を見る</button></p>` : ""}${p ? `<p class="meta">${p.nation === "other" ? "在留資格：" + esc(V[p.visa] || "") + "、期限 " + esc(p.visaUntil) : p.nation === "special" ? "特別永住者" : "日本国籍"}${p.resident === "no" ? "<span>日本に住んで1年未満（税金を先に確かめる）</span>" : ""}</p>` : ""}${g.step === "check" && API.demo ? '<p class="meta">見本では、カードの写真は残しません。</p>' : g.step === "check" ? `<p class="acts left">${["front", "back"].map((k, i) => p[k] ? `<a href="${esc(pics(p[k]))}" target="_blank" rel="noopener noreferrer">在留カード・${i ? "裏" : "表"}を開く</a>` : "").join("")}</p>` : ""}${todo ? `<div class="acts left">${todo}</div>` : ""}</li>`; }).join("")}</ul>`;
   }
   function apps() { return adm.apps.length ? `<ul class="alist">${adm.apps.map(a => `<li><div class="ahead"><h2>${esc(T(a.tour).ja)}</h2><span class="st${a.off ? "" : a.status === "確定" ? " s1" : " s0"}">${a.off ? "中止" : a.status}</span></div><p>${day(a.date)} ${span(a)}、${esc(a.name)} さん</p>${a.status === "確認中" ? `<div class="acts left"><button type="button" class="btn" data-do="confirm" data-id="${esc(a.id)}">担当に決める</button></div>` : ""}</li>`).join("")}</ul>` : none("これからの応募はありません。"); }
@@ -225,5 +295,5 @@ window.makeSteps = function (o) {
     cardng: (id, _b, ver = who(id).payout.ver) => ask("出し直してもらいますか？", "<p>本人にメールで知らせます。いまの写真は消えます。</p>", "出し直してもらう", () => ad("adminPayout", { gid: id, ok: false, ver })),
     confirm: (id, b) => busy(b, async () => { const r = await ad("adminConfirm", { appId: id }); if (!r.ok) { if (r.error !== "admin") toast(errText(r.error)); return; } ask("このメールを送って、担当に決めますか？", `<p class="meta">あて先：${esc(r.data.to)}</p>${r.data.note ? `<p class="err">${esc(r.data.note)}</p>` : ""}<pre>${esc(r.data.subject)}\n\n${esc(r.data.body)}</pre>`, "送って決める", () => ad("adminConfirm", { appId: id, body: r.data.body }).then(x => ({ ...x, say: "担当が決まりました。" }))); })
   };
-  return { step, list, pageStart, locked, wait, pageVideo, pagePayout, pagePay, pageAdmin, report, clear, leaveAdmin: () => { adm = null; } };
+  return { step, list, shrink, pageStart, locked, wait, pageVideo, pagePayout, pagePay, pageAdmin, report, clear, leaveAdmin: () => { adm = null; } };
 };
