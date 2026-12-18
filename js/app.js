@@ -12,7 +12,7 @@
   const day = (d, long) => new Intl.DateTimeFormat(S.lang === "ja" ? "ja-JP" : "en-GB", { timeZone: "UTC", month: long ? "long" : "numeric", day: "numeric", weekday: "short", ...(long === "y" ? { year: "numeric" } : {}), ...(S.lang === "en" ? { month: "short" } : {}) }).format(new Date(d + "T00:00:00Z"));
   const span = s => s.start.replace(/^0/, "") + (S.lang === "ja" ? "〜" : " to ") + s.end;
   const dur = m => Math.floor(m / 60) + t("h") + (m % 60 ? (S.lang === "ja" ? "" : " ") + (m % 60) + t("m") : "");
-  const base = k => Core.pay({ date: "2026-01-01", start: T(k).start, end: T(k).end, guests: 0 }, S.me ? S.me.rank : "緑");
+  const base = k => Core.pay({ date: "2026-01-01", start: T(k).start, end: T(k).end, guests: 0 }, S.me ? S.me.rank : "緑"), pay = s => Core.pay(s, S.me ? Core.rankOn(S.me, s.date) : "緑");
   const money = n => S.lang === "ja" ? yen(n) + "円" : "¥" + yen(n);
   const payText = p => money(p.total);
   const mail = () => `<a href="mailto:${CONFIG.CONTACT_EMAIL}?subject=${encodeURIComponent(t("mail.sub"))}">${CONFIG.CONTACT_EMAIL}</a>`;
@@ -94,7 +94,7 @@
     }
     const tabs = [["", "open"], ["next", "next"], ["past", "past"]];
     let h = "";
-    h += `<h1 class="title">${t("jobs.h")}</h1><nav class="tabs" aria-label="${t("jobs.h")}">${tabs.map(([u, k]) => `<a href="#/jobs${u ? "/" + u : ""}"${u === tab ? ' aria-current="page"' : ""}>${t("tab." + k)}${k === "next" && S.me ? `<i>${S.me.apps.filter(a => !a.past && ["確認中", "確定"].includes(a.status)).length || ""}</i>` : ""}</a>`).join("")}</nav>${toManual()}`;
+    h += `<h1 class="title">${t("jobs.h")}</h1><nav class="tabs" aria-label="${t("jobs.h")}">${tabs.map(([u, k]) => `<a href="#/jobs${u ? "/" + u : ""}"${u === tab ? ' aria-current="page"' : ""}>${t("tab." + k)}${k === "next" && S.me ? `<i>${S.me.apps.filter(a => !a.past && ["確認中", "確定"].includes(a.status)).length || ""}</i>` : ""}</a>`).join("")}</nav>${S.me.pause ? `<p class="note">${t("pause", { d: day(S.me.pause, "y") })}</p>` : ""}${toManual()}`;
     h += tab ? listApps(tab) : `<div class="chips" role="group">${["all", "bar", "walk", "we"].map(f => `<button type="button" data-f="${f}" aria-pressed="${S.filter === f}">${t("f." + f)}</button>`).join("")}</div><div id="list">${listOpen()}</div>`;
     main.innerHTML = `<div class="wrap">${h}</div>`;
     bindJobs();
@@ -111,13 +111,14 @@
   function listApps(tab) {
     const a = (S.me ? S.me.apps : []).filter(x => tab === "past" ? x.past && x.status !== "取り消し" : !x.past && x.status !== "取り消し").sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start) * (tab === "past" ? -1 : 1));
     if (!a.length) return `<div class="empty"><p>${t("none." + tab)}</p><a class="btn line" href="#/jobs">${t("see")}</a></div>`;
-    return `<ul class="apps">${a.map(x => { const total = x.total || Core.pay(x, S.me.rank).total, ok = x.status === "確定" && !x.off; return `<li><div class="when"><b>${day(x.date)}</b><span>${span(x)}</span></div><div><h2><a href="#/job/${x.tour}">${esc(L(T(x.tour)))}</a></h2>
+    return `<ul class="apps">${a.map(x => { const total = x.total || pay(x).total, ok = x.status === "確定" && !x.off; return `<li><div class="when"><b>${day(x.date)}</b><span>${span(x)}</span></div><div><h2><a href="#/job/${x.tour}">${esc(L(T(x.tour)))}</a></h2>
       <p class="meta">${t("meet")} ${esc(S.lang === "ja" ? T(x.tour).meetJa : T(x.tour).meetEn)}</p>${x.status === "見送り" || x.off ? "" : `<p class="meta">${t("pay")} ${money(total)}${ok ? `<span>${t("paid.by", { d: day(Core.payDate(x.date), "y") })}</span>` : ""}</p>`}
-      ${tab === "next" && ok ? `<p class="meta">${t("confirmed.help", { mail: mail() })}</p>` : ""}</div><div class="side"><span class="st s${x.off ? -1 : ["確認中", "確定"].indexOf(x.status)}">${x.off ? t("y.off") : t("st." + x.status)}</span>${x.status === "確認中" ? `<button type="button" class="text" data-cancel="${esc(x.appId)}">${t("cancel")}</button>` : ""}${tab === "past" && x.status === "確定" && !x.fixed ? `<button type="button" class="${x.report ? "text" : "btn"}" data-rep="${esc(x.appId)}">${t(x.report ? "r.edit" : "r.h")}</button>` : ""}</div></li>`; }).join("")}</ul>`;
+      ${tab === "next" && ok ? `<p class="meta">${x.arrived ? t("ar.done", { t: x.arrived }) : t("ar.help")}</p><p class="meta">${t("confirmed.help", { mail: mail() })}</p>` : ""}</div><div class="side"><span class="st s${x.off ? -1 : ["確認中", "確定"].indexOf(x.status)}">${x.gone ? t("y.gone") : x.off ? t("y.off") : t("st." + x.status)}</span>${tab === "next" && x.canArrive ? `<button type="button" class="btn" data-arrive="${esc(x.appId)}">${t("ar.go")}</button>` : ""}${x.status === "確認中" ? `<button type="button" class="text" data-cancel="${esc(x.appId)}">${t("cancel")}</button>` : ""}${tab === "past" && x.status === "確定" && !x.fixed ? `<button type="button" class="${x.report ? "text" : "btn"}" data-rep="${esc(x.appId)}">${t(x.report ? "r.edit" : "r.h")}</button>` : ""}</div></li>`; }).join("")}</ul>`;
   }
   function bindJobs() {
     $$("[data-f]").forEach(b => b.onclick = () => { S.filter = b.dataset.f; $$("[data-f]").forEach(x => x.setAttribute("aria-pressed", x === b)); $("#list").innerHTML = listOpen(); bindPick(); });
     $$("[data-rep]").forEach(b => b.onclick = () => P.report(S.me.apps.find(a => a.appId === b.dataset.rep)));
+    $$("[data-arrive]").forEach(b => b.onclick = () => busy(b, async () => { const r = await call("arrive", { appId: b.dataset.arrive }); if (r.error === "stale") return; await refresh(); route(true); toast(r.ok ? t("ar.ok", { t: r.data.at }) : errText(r.error)); }));
     $$("[data-cancel]").forEach(b => b.onclick = () => dialog(`<h2 id="dlgH">${t("cancel.q")}</h2><div class="acts"><button type="button" class="btn line" data-x>${t("cancel.n")}</button><button type="button" class="btn" id="y">${t("cancel.y")}</button></div>`, d => $("#y", d).onclick = e => busy(e.currentTarget, async () => {
       const r = await call("cancel", { appId: b.dataset.cancel }); dlg.close(); await refresh(); route(true); toast(r.ok ? t("cancel.ok") : errText(r.error)); })));
     bindPick();
@@ -134,7 +135,7 @@
     $$("[data-apply]").forEach(b => b.onclick = () => {
       if (b.getAttribute("aria-disabled")) return;
       const shown = $$("[data-slot]", b.closest(".pick")).map(x => x.dataset.slot), picked = S.slots.filter(s => shown.includes(s.id) && S.sel.has(s.id));
-      dialog(`<h2 id="dlgH">${t("ap.h")}</h2><h3>${esc(L(T(b.dataset.apply)))}</h3><ul class="sum">${picked.map(s => `<li><span>${day(s.date)} ${span(s)}</span><b>${money(Core.pay(s, S.me.rank).total)}</b></li>`).join("")}</ul><p>${t("ap.p")}</p><div class="acts"><button type="button" class="btn line" data-x>${t("ap.n")}</button><button type="button" class="btn" id="y">${t("ap.y")}</button></div>`, d => $("#y", d).onclick = e => busy(e.currentTarget, async () => {
+      dialog(`<h2 id="dlgH">${t("ap.h")}</h2><h3>${esc(L(T(b.dataset.apply)))}</h3><ul class="sum">${picked.map(s => `<li><span>${day(s.date)} ${span(s)}</span><b>${money(pay(s).total)}</b></li>`).join("")}</ul><p>${t("ap.p")}</p><div class="acts"><button type="button" class="btn line" data-x>${t("ap.n")}</button><button type="button" class="btn" id="y">${t("ap.y")}</button></div>`, d => $("#y", d).onclick = e => busy(e.currentTarget, async () => {
         const r = await call("apply", { slotIds: picked.map(s => s.id) });
         if (r.ok) { picked.forEach(s => S.sel.delete(s.id)); keepSel(); }
         await refresh(); dlg.close();
