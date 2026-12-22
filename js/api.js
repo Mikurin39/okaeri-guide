@@ -3,7 +3,7 @@ window.API = (function () {
   const url = CONFIG.API_URL, KEY = "okaeri_guide_demo";
   if (url) return { demo: false, call: async (action, p) => {
     try {
-      const c = new AbortController(), t = setTimeout(() => c.abort(), ({ sign: 120000, videoChunk: 240000, payout: 90000 })[action] || 30000);
+      const c = new AbortController(), t = setTimeout(() => c.abort(), ({ sign: 120000, videoChunk: 240000, videoDone: 60000, contract: 45000, register: 60000, payout: 90000 })[action] || 30000);
       const r = await fetch(url, { method: "POST", body: JSON.stringify({ action, ...p }), signal: c.signal }); // 種類を付けないのは、Google 側で止められないようにするため
       const j = await r.json(); clearTimeout(t); return j;
     } catch (e) { return { ok: false, error: "busy" }; }

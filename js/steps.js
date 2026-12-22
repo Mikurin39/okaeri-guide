@@ -1,7 +1,7 @@
 /* 登録の進み具合・動画を送る・口座・報酬のページと、運営の画面。app.js から道具（o）を受け取って動く */
 window.makeSteps = function (o) {
   "use strict";
-  const { $, $$, S, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail } = o;
+  const { $, $$, S, t, esc, call, refresh, sync, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail } = o;
   const ja = () => S.lang === "ja";
 
   /* ---------- 進み具合 ---------- */
@@ -47,6 +47,16 @@ window.makeSteps = function (o) {
       const head = `<i aria-hidden="true">${st === "done" ? "✓" : i + 1}</i><div><b>${t("s." + k)}</b><span>${text}</span></div>`, body = st === "lock" ? "" : more(k);
       return `<li class="${st}"${st === "now" ? ' aria-current="step"' : ""}>${body ? `<details data-k="${k}"${opened.has(k) ? " open" : ""}><summary>${head}</summary><div class="more">${body}</div></details>` : `<div class="row">${head}</div>`}${go ? `<div class="act">${go}</div>` : ""}</li>`; }).join("")}</ol>`;
   }
+  // 動画を分けて受け取る。はじめの1つで大きさを知り、残りは3つずつ同時に読む。途切れた所は1回だけ読み直す
+  async function pull(get, live, tell) {
+    const parts = [], put = d => { const bin = atob(d.data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+    const one = async at => { let r = await get(at); if (!r.ok && r.error === "busy" && live()) r = await get(at); return r; };
+    const a = await one(0); if (!a.ok || !live() || !(a.data.next > 0)) return null;
+    const size = a.data.size, step = a.data.next, todo = []; parts[0] = put(a.data); let got = step, bad = false; tell(Math.min(100, Math.round(got / size * 100)));
+    for (let at = step; at < size; at += step) todo.push(at);
+    await Promise.all([1, 2, 3].map(async () => { while (todo.length && !bad) { const at = todo.shift(), r = await one(at); if (!live() || !r.ok || r.data.next !== Math.min(size, at + step)) { bad = true; return; } parts[at / step] = put(r.data); got += r.data.next - at; tell(Math.min(100, Math.round(got / size * 100))); } }));
+    return bad ? null : new Blob(parts, { type: a.data.type || "video/mp4" });
+  }
   // 送った動画は、本人がこのサイトから見られる。ドライブから少しずつ受け取って、この画面の中だけで再生する
   let vurl = "", vbusy = false;
   async function playVideo() {
@@ -54,15 +64,9 @@ window.makeSteps = function (o) {
     try {
       if (API.demo) { if (!API.demoVideo) { if (st()) st().textContent = t("s.vdemo"); return; } vurl = API.demoVideo; }
       else {
-        const parts = []; let at = 0, size = 1, type = "video/mp4";
-        while (at < size) {
-          const r = await call("videoGet", { offset: at }); if (S.token !== who) return;
-          if (!r.ok) { if (st()) st().textContent = t("s.vng"); return; }
-          size = r.data.size; type = r.data.type || type; at = r.data.next;
-          const bin = atob(r.data.data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); parts.push(u);
-          if (st()) st().textContent = t("s.vload", { p: Math.min(100, Math.round(at / size * 100)) });
-        }
-        vurl = URL.createObjectURL(new Blob(parts, { type }));
+        const b = await pull(at => call("videoGet", { offset: at }), () => S.token === who, p => { if (st()) st().textContent = t("s.vload", { p }); });
+        if (S.token !== who) return; if (!b) { if (st()) st().textContent = t("s.vng"); return; }
+        vurl = URL.createObjectURL(b);
       }
       const b = $("#vbox"); if (b) { b.innerHTML = `<video src="${vurl}" controls playsinline preload="metadata"></video>`; const v = $("video", b); if (v) { v.focus(); v.play().catch(() => {}); } }
     } finally { vbusy = false; }
@@ -71,7 +75,8 @@ window.makeSteps = function (o) {
   async function loadDoc() {
     const box = $("#docbox"); if (!box) return;
     const who = S.token; // 読んでいるあいだにログアウトした人の契約書は、残さない
-    if (!doc) { const r = await call("contract", { ua: navigator.userAgent }); if (S.token !== who) return; if (!r.ok || !r.data.ja_html) { const b = $("#docbox"); if (b) b.innerHTML = `<p class="fine">${t("err.busy")}</p>`; return; } doc = r.data; }
+    if (!doc) doc = o.contract(); // 契約書のページで読んだものがあれば、それを使う
+    if (!doc) { const r = await call("contract", { ua: navigator.userAgent }); if (S.token !== who) return; if (!r.ok || !r.data.ja_html) { const b = $("#docbox"); if (b) b.innerHTML = `<p class="fine">${t("err.busy")}</p>`; return; } doc = r.data; o.contract(doc); }
     const html = S.lang === "en" && doc.en_html ? doc.en_html : doc.ja_html, b = $("#docbox"); if (b) { b.lang = S.lang; b.innerHTML = html; }
     const f = o.open() && document.querySelector("dialog.wide .doc"); if (f) f.innerHTML = html; // 大きな画面を先に開いた人にも出す
   }
@@ -101,26 +106,54 @@ window.makeSteps = function (o) {
   const typeOf = f => /^video\//.test(f.type) ? f.type : ({ mov: "video/quicktime", mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm" })[(f.name.split(".").pop() || "").toLowerCase()] || "";
   const b64 = blob => new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = ng; r.readAsDataURL(blob); });
   const nap = n => new Promise(r => setTimeout(r, n));
-  function dropVideo() { if (up && up.url) URL.revokeObjectURL(up.url); up = null; }
+  function dropVideo() { if (up && up.xhr) up.xhr.abort(); if (up && up.url) URL.revokeObjectURL(up.url); up = null; }
   addEventListener("beforeunload", e => { if (up && up.state === "send") { e.preventDefault(); e.returnValue = ""; } });
   function paint() {
     const b = $("#bar"); if (!b || !up) return;
     const p = Math.round(up.sent / up.file.size * 100); $("#barin").style.width = p + "%"; b.setAttribute("aria-valuenow", p);
-    $("#upt").textContent = up.state === "send" ? t("v.sending", { p }) : "";
+    $("#upt").textContent = up.state === "send" ? (p >= 100 ? t("v.fin") : t("v.sending", { p }) + t("v.of", { a: mb(up.sent || 1), b: mb(up.file.size) })) : "";
   }
-  async function send() {
-    const me = up, go = () => up === me && S.token;
-    me.state = "send"; me.err = ""; if (location.hash === "#/video") route(true);
-    const stop = c => { if (up !== me) return; me.state = "stop"; me.err = c; if (c === "video_again") { me.id = null; me.sent = 0; } if (location.hash === "#/video") route(true); else toast(t("v.stop")); };
-    if (!me.id) { const r = await call("videoStart", { size: me.file.size, type: typeOf(me.file) }); if (!go()) return; if (!r.ok) return stop(r.error); me.id = r.data.id; me.chunk = r.data.chunk; me.sent = 0; }
+  // 送っているあいだに画面が暗くなって止まらないようにする（使えない端末では、何もしない）
+  let lamp = null; const awake = async on => { try { if (on) { if (!lamp || lamp.released) lamp = await navigator.wakeLock.request("screen"); } else if (lamp) { const l = lamp; lamp = null; await l.release(); } } catch (e) {} };
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && up && up.state === "send") awake(true); });
+  // 端末からドライブへ、残りを1回で送る。戻り値は HTTP の番号（0 は途切れた）
+  const shoot = (me, url) => new Promise(ok => {
+    const x = me.xhr = new XMLHttpRequest(), from = me.sent, size = me.file.size; let last = Date.now();
+    const end = c => { clearInterval(watch); me.xhr = null; ok(c); }, watch = setInterval(() => { if (Date.now() - last > 60000) x.abort(); }, 5000); // 1分進まなければ、つなぎ直す
+    x.open("PUT", url); if (from) x.setRequestHeader("Content-Range", `bytes ${from}-${size - 1}/${size}`);
+    x.upload.onprogress = e => { last = Date.now(); if (e.loaded > 0) me.moved = true; if (up === me) { me.sent = Math.min(size, from + e.loaded); paint(); } };
+    x.onload = () => end(x.status); x.onerror = x.onabort = () => end(0); x.send(from ? me.file.slice(from) : me.file);
+  });
+  // true＝終わった、"plain"＝この端末では直接送れない、ほか＝止まった理由
+  async function direct(me, go) {
     for (let miss = 0; ;) {
+      const before = me.sent, c = await shoot(me, me.direct); if (!go()) return "gone";
+      let r; for (let n = 0; n < 3; n++) { r = await call("videoDone", { id: me.id, withMe: 1 }); if (!go()) return "gone"; if (r.ok || r.error !== "busy") break; await nap(2000); if (!go()) return "gone"; }
+      if (!r.ok) return r.error === "video_again" || (r.error === "busy" && ++me.ng > 1) ? "plain" : r.error; // 送り先が使えない・確かめが2回続けてできないときは、分けて送る方法に変える
+      if (r.data.done) { me.last = r; return true; }
+      me.sent = r.data.next; paint(); if (!r.data.next && (!me.moved || ++me.zero > 1)) return "plain";
+      if (me.sent > before) miss = 0; if (++miss > 4) return "busy"; if (c === 0) await nap(miss * 2000); if (!go()) return "gone";
+    }
+  }
+  async function send() { awake(true); try { await sendAll(); } finally { if (!up || up.state !== "send") awake(false); } }
+  async function sendAll() {
+    const me = up, go = () => up === me && S.token; me.ng = me.ng || 0; me.zero = me.zero || 0;
+    me.state = "send"; me.err = ""; if (location.hash === "#/video") route(true);
+    const stop = c => { if (up !== me) return; me.state = "stop"; me.err = c; if (c === "video_again") { me.id = null; me.sent = 0; me.moved = false; } if (location.hash === "#/video") route(true); else toast(t("v.stop")); };
+    for (;;) {
+      if (!me.id) { const r = await call("videoStart", { size: me.file.size, type: typeOf(me.file), ...(me.plain ? { plain: 1 } : {}) }); if (!go()) return; if (!r.ok) return stop(r.error); me.id = r.data.id; me.chunk = r.data.chunk; me.direct = r.data.url || ""; me.sent = 0; }
+      if (!me.direct) break;
+      const r = await direct(me, go); if (r === true) break; if (r === "gone") return; if (r !== "plain") return stop(r);
+      me.plain = true; me.id = null; // 直接送れない端末は、今までどおり分けて送る
+    }
+    for (let miss = 0; !me.direct;) {
       let data; try { data = await b64(me.file.slice(me.sent, me.sent + me.chunk)); } catch (e) { return stop("video_read"); }
-      const r = await call("videoChunk", { id: me.id, offset: me.sent, data }); if (!go()) return;
-      if (r.ok) { miss = 0; me.sent = r.data.next; paint(); if (!r.data.done) continue; break; }
+      const r = await call("videoChunk", { id: me.id, offset: me.sent, data, withMe: 1 }); if (!go()) return;
+      if (r.ok) { miss = 0; me.sent = r.data.next; paint(); if (!r.data.done) continue; me.last = r; break; }
       if (r.error !== "busy" || ++miss > 3) return stop(r.error);
       await nap(miss * 2000); if (!go()) return;
     }
-    me.state = "done"; me.sent = me.file.size; await refresh(); if (up !== me) return;
+    me.state = "done"; me.sent = me.file.size; await sync(me.last); if (up !== me) return;
     toast(t("v.ok")); if (location.hash === "#/video") location.hash = "#/start"; else route(true);
   }
   function pageVideo() {
@@ -144,7 +177,7 @@ window.makeSteps = function (o) {
     if ($("#send")) $("#send").onclick = () => { send(); };
     if ($("#quit")) $("#quit").onclick = () => { dropVideo(); route(true); };
     if ($("#vf")) $("#vf").onsubmit = e => { e.preventDefault(); const i = $("#video"), bad = Core.videoProblem(i.value); $("#ve").textContent = bad ? t("e." + bad) : ""; i.setAttribute("aria-invalid", !!bad); if (bad) return i.focus();
-      busy($("button", e.target), async () => { const r = await call("videoLink", { video: i.value.trim() }); if (r.error === "stale") return; if (!r.ok) return toast(errText(r.error)); dropVideo(); await refresh(); toast(t("v.ok")); location.hash = "#/start"; }); };
+      busy($("button", e.target), async () => { const r = await call("videoLink", { video: i.value.trim(), withMe: 1 }); if (r.error === "stale") return; if (!r.ok) return toast(errText(r.error)); dropVideo(); await sync(r); toast(t("v.ok")); location.hash = "#/start"; }); };
   }
 
   /* ---------- 口座と在留カード ---------- */
@@ -181,7 +214,8 @@ window.makeSteps = function (o) {
       <p class="err" id="be" role="alert"></p><button class="btn" id="bgo">${t(p && p.status !== "出し直し" ? "p.upd" : "b.go")}</button>${edit ? ` <button type="button" class="text" id="bx">${t("ap.n")}</button>` : ""}</form></div>`;
     const f = $("#bf"), K = ["bank", "bankCode", "branch", "branchCode", "type", "number", "holder", "nation", "visa", "visaUntil", "resident"], read = () => { const x = new FormData(f); K.forEach(k => bf[k] = String(x.get(k) || "").trim()); };
     const kana = () => { const v = bf.holder ? Core.bankName(bf.holder) : ""; $("#kana").textContent = v ? t("b.kana", { v }) : ""; };
-    f.oninput = f.onchange = () => { read(); kana(); $("#alien").hidden = bf.nation !== "other"; $("#student").hidden = !["student", "dependent"].includes(bf.visa); }; kana();
+    const fix = () => { const bad = Core.checkPayout(bf, new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 10)).bad; $$("[data-k]", f).forEach(x => { const k = x.dataset.k, e = $("#" + k + "e"); if (e.textContent && k !== "front" && k !== "back" && !bad.includes(k)) { e.textContent = ""; $$("input", x).forEach(i => i.setAttribute("aria-invalid", false)); } }); }; // 直したら、赤い注意をすぐ消す
+    f.oninput = f.onchange = () => { read(); kana(); fix(); $("#alien").hidden = bf.nation !== "other"; $("#student").hidden = !["student", "dependent"].includes(bf.visa); }; kana();
     ["front", "back"].forEach(k => $("#" + k).onchange = async e => { const file = e.target.files[0]; if (!file) return; read(); const d = await shrink(file); if (!d) { const x = $("#" + k + "e"); if (x) x.textContent = t("be.pic"); return; } card[k] = d; if (location.hash === "#/payout") { const y = scrollY; route(true); scrollTo(0, y); } });
     if ($("#bx")) $("#bx").onclick = () => { edit = false; bf = {}; card = {}; route(true); };
     f.onsubmit = e => { e.preventDefault(); read(); const today = new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 10), bad = Core.checkPayout(bf, today).bad.slice(), o1 = p && p.status === "確認済み" && p.nation === bf.nation && p.visa === bf.visa && p.visaUntil === bf.visaUntil;
@@ -189,9 +223,9 @@ window.makeSteps = function (o) {
       $("#be").textContent = "";
       $$("[data-k]", f).forEach(x => { const k = x.dataset.k, no = bad.includes(k); $("#" + k + "e").textContent = no ? t("be." + k) : ""; $$("input", x).forEach(i => i.setAttribute("aria-invalid", no)); });
       const first = $$("[data-k]", f).find(x => bad.includes(x.dataset.k)); if (first) { $("input", first).focus(); first.scrollIntoView({ block: "center" }); return; }
-      busy($("#bgo"), async () => { const form = {}; K.forEach(k => form[k] = bf[k]); const r = await call("payout", { form, files: form.nation === "other" ? { front: card.front || "", back: card.back || "" } : {} }); if (r.error === "stale") return;
+      busy($("#bgo"), async () => { const form = {}; K.forEach(k => form[k] = bf[k]); const r = await call("payout", { withMe: 1, form, files: form.nation === "other" ? { front: card.front || "", back: card.back || "" } : {} }); if (r.error === "stale") return;
         if (!r.ok) { const x = $("#be"); if (x) x.textContent = r.error.startsWith("payout:") ? t("err.form") : errText(r.error); return; }
-        bf = {}; card = {}; edit = false; await refresh(); toast(t(r.data.status === "確認済み" ? "b.ok" : "b.sent")); if (location.hash === "#/payout") { location.hash = S.me && S.me.step === "ok" ? (st === "ok" ? "#/pay" : "#/start") : "#/start"; } else route(true); }); };
+        bf = {}; card = {}; edit = false; await sync(r); toast(t(r.data.status === "確認済み" ? "b.ok" : "b.sent")); if (location.hash === "#/payout") { location.hash = S.me && S.me.step === "ok" ? (st === "ok" ? "#/pay" : "#/start") : "#/start"; } else route(true); }); };
   }
 
   /* ---------- 報酬 ---------- */
@@ -280,15 +314,10 @@ window.makeSteps = function (o) {
   async function playClip(id) {
     const box = $("#avb"), st = s => { const e = $("#avs"); if (box.isConnected && e) e.textContent = s; }, key = id + who(id).video; // 送り直された動画は、読み直す
     if (clip.id !== key) {
-      dropClip(); const parts = []; let at = 0, size = 1, type = "video/mp4";
-      while (at < size) {
-        const r = await ad("adminVideo", { gid: id, offset: at }); if (!box.isConnected) return; // 途中で閉じた
-        if (!r.ok) return st("動画を読み込めませんでした。少し待って、もう一度開いてください。");
-        size = r.data.size; type = r.data.type || type; at = r.data.next;
-        const bin = atob(r.data.data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); parts.push(u);
-        st(`動画を読み込んでいます（${Math.min(100, Math.round(at / size * 100))}%）`);
-      }
-      clip = { id: key, url: URL.createObjectURL(new Blob(parts, { type: type === "video/quicktime" ? "video/mp4" : type })) };
+      dropClip(); const b = await pull(at => ad("adminVideo", { gid: id, offset: at }), () => box.isConnected, p => st(`動画を読み込んでいます（${p}%）`));
+      if (!box.isConnected) return; // 途中で閉じた
+      if (!b) return st("動画を読み込めませんでした。少し待って、もう一度開いてください。");
+      clip = { id: key, url: URL.createObjectURL(b.type === "video/quicktime" ? new Blob([b], { type: "video/mp4" }) : b) };
     }
     const v = document.createElement("video"); v.className = "clipv"; v.controls = true; v.playsInline = true; v.onerror = () => { v.remove(); st("このブラウザでは再生できない形式です。下のリンクで開いてください。"); };
     st(""); box.prepend(v); v.src = clip.url;
@@ -296,7 +325,7 @@ window.makeSteps = function (o) {
   const DO = {
     video: id => { const g = who(id), d = driveId(g.video), demo = API.demo && d; dialog(`<div lang="ja"><h2 id="dlgH">${esc(g.name)} さんの動画</h2>${demo ? (API.demoVideo ? `<video class="clipv" src="${API.demoVideo}" controls playsinline></video>` : "<p>見本では動画を残さないので、ここでは再生できません。</p>") : g.file ? `<div id="avb"><p id="avs" role="status">動画を読み込んでいます</p></div><p class="fine">下のリンクを押して、アカウントを選ぶ画面が出たら、「ガイド募集」の表を持っているアカウントを選んでください。</p>` : "<p>リンクで届いた動画です。</p>"}${demo ? "" : `<p><a href="${/^https:\/\//.test(g.video) ? esc(pick(g.video)) : "#/admin"}" target="_blank" rel="noopener noreferrer">別の画面で開く</a></p>`}<div class="acts"><button type="button" class="btn line" data-x>閉じる</button></div></div>`); if (g.file && !demo) playClip(id); },
     pass: id => { const g = who(id); ask(`${esc(g.name)} さんを合格にしますか？`, "<p>合格のお知らせがメールで届きます。次は契約書です。</p>", "合格にする", d => ad("adminPass", { gid: id, rank: $("[name=rk]:checked", d).value }).then(r => ({ ...r, say: "合格にしました。次は契約書を出してください。" })), `<fieldset class="field gap"><legend>はじめのランク</legend><div class="opts"><label><input type="radio" name="rk" value="白" checked><span>白（ふつうはこちら）</span></label><label><input type="radio" name="rk" value="緑"><span>緑（有料20回以上か通訳案内士を確かめた人）</span></label></div></fieldset>`); },
-    reject: id => ask(`${esc(who(id).name)} さんを見送りにしますか？`, "<p>本人の画面に出ます。メールは送りません。</p>", "見送りにする", () => ad("adminReject", { gid: id })),
+    reject: id => ask(`${esc(who(id).name)} さんを見送りにしますか？`, "<p>お見送りのお知らせが、本人にメールで届きます。取り消せません。</p>", "見送りにする", () => ad("adminReject", { gid: id }).then(r => ({ ...r, say: "見送りにして、本人にメールを送りました。" }))),
     contract: id => { const g = who(id); ask(`${esc(g.name)} さんに契約書を出しますか？`, "<p>本人のページに出して、メールで知らせます。</p>", "契約書を出す", async () => { const r = await ad("adminContract", { gid: id }); if (!r.ok) return r; adm = null; if (r.data.signed) { o.close(); route(true); toast("もう署名済みでした。"); return null; }
       o.close(); route(true); dialog(`<div lang="ja"><h2 id="dlgH">契約書を出しました</h2><p>${esc(g.name)} さんの署名を待ちます。期限は ${esc(r.data.until)} です。</p>${r.data.mailOk ? "" : '<p class="err">お知らせのメールを送れませんでした。メールで「契約書のページを開いてください」と伝えてください。</p>'}<div class="acts"><button type="button" class="btn" data-x>閉じる</button></div></div>`); return null; }); },
     grow: id => { const g = who(id); ask(`${esc(g.name)} さんの★5レビュー`, "<p>予約サイトや Google で、担当したツアーについた★5の合計を入れます。本人の「報酬」のページに出ます。</p>", "保存する", d => ad("adminGrow", { gid: id, stars: $("#gs", d).value, before: $("#gb", d).checked }).then(r => ({ ...r, say: "保存しました。" })), `<div class="field gap"><label for="gs">★5の合計（件）</label><input id="gs" type="text" inputmode="numeric" maxlength="4" value="${g.grow.stars}"></div><div class="opts"><label><input type="checkbox" id="gb"><span>先月までに付いた★5だけを入れた</span></label></div><p class="fine">今月付いた★5は、翌月からの昇格に数えます。</p>`); },

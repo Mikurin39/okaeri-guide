@@ -404,10 +404,17 @@ var Core = (function () {
 
   // file は、このサイトから送られてドライブに入れた動画の番号。リンクで受け取ったときは空にする（本人が見られるのは、送った動画だけ）
   function got(ctx, g, url, file) {
-    if (g.status !== '動画待ち' && g.status !== '審査中') fail('video_closed'); // 送っているあいだに合否が決まった
-    ctx.db.updateGuide(g.token, { video: url, videoFile: file || '', status: '審査中' });
-    if (ctx.ownerEmail) ctx.mail(ctx.ownerEmail, '【動画が届きました】' + g.name + ' さん', '動画の審査をお願いします。\n\n名前：' + g.name + '\n最寄り駅：' + g.station + '\n動画：' + url + (g.experience === 'pro' ? '\n\n有料ガイド20回以上、または全国通訳案内士と答えています。確かめられたら、合格のときに「緑」を選んでください。' : '') + '\n\n運営の画面：' + (ctx.siteUrl || '') + '#/admin');
+    // 送っているあいだに合否が決まっていることがある。書く直前に、ひとりずつ順番に、表を読み直して確かめる
+    (ctx.alone || function (f) { f(); })(function () {
+      var n = guideBy(ctx, g.token); if (n.status !== '動画待ち' && n.status !== '審査中') fail('video_closed');
+      ctx.db.updateGuide(g.token, { video: url, videoFile: file || '', status: '審査中' });
+    });
+    if (ops(ctx)) ctx.mail(ops(ctx), '【動画が届きました】' + g.name + ' さん', '動画の審査をお願いします。\n\n名前：' + g.name + '\n最寄り駅：' + g.station + '\n動画：' + url + (g.experience === 'pro' ? '\n\n有料ガイド20回以上、または全国通訳案内士と答えています。確かめられたら、合格のときに「緑」を選んでください。' : '') + '\n\n運営の画面：' + (ctx.siteUrl || '') + '#/admin');
   }
+  // 運営あてのお知らせと、運営の画面の番号の送り先。ガイドのアドレスには送らない
+  function ops(ctx) { return ctx.adminEmail || ctx.ownerEmail; }
+  // ドライブに全部入ったあとの仕上げ。表に書いて、運営に知らせる
+  function videoEnd(ctx, g, u) { got(ctx, g, 'https://drive.google.com/file/d/' + u.file + '/view', u.file); ctx.cache.put('upok:' + g.token, u.id, 21600); ctx.cache.remove('up:' + g.token); return { next: u.size, done: true }; }
   function maskPayout(po) { return po ? { status: po.status, text: po.bank + ' ' + po.branch, type: po.type, last: String(po.number).slice(-3), holder: po.holder, nation: po.nation, resident: po.resident, visa: po.visa, visaUntil: po.visaUntil } : null; }
 
   // 確定してよいかを、いまの表の内容で確かめる。だめなら ng に理由
@@ -433,7 +440,7 @@ var Core = (function () {
     return { a: a, g: g, s: s, m: confirmMail(g, a, s, ctx.now), note: g.signToken ? '' : '【注意】' + signName + 'に署名の記録がありません。表に手で「署名済み」と入れた方です。契約を結んでいることを確かめてください。\n\n' };
   }
 
-  /* ---- 運営の画面。OWNER_EMAIL に届く番号でだけ入れる。口座番号はここには出さない ---- */
+  /* ---- 運営の画面。ADMIN_EMAIL（なければ MAIL_FROM、OWNER_EMAIL）に届く番号でだけ入れる。口座番号はここには出さない ---- */
   // 番号で入った端末は、30日のあいだ覚えておく（ctx.adm）。見本では、開いているあいだだけ
   var ADMIN_DAYS = 30;
   function admin(ctx, p) { var k = clean(p.admin, 80); if (k.length < 20 || !(ctx.adm ? ctx.adm.has(k) : ctx.cache.get('adm:' + k) === '1')) fail('admin'); }
@@ -452,11 +459,11 @@ var Core = (function () {
 
   var actions = {
     adminCode: function (ctx) {
-      if (!ctx.ownerEmail) fail('busy');
+      if (!ops(ctx)) fail('busy');
       if (ctx.cache.get('wait:admin') && ctx.cache.get('code:admin')) return { ok: true };
       if (!ctx.allow()) fail('busy');
       var n = ctx.code(); ctx.cache.put('code:admin', n + '|0|' + (ctx.now.getTime() + 900000), 900); ctx.cache.put('wait:admin', '1', 60);
-      if (ctx.mail(ctx.ownerEmail, '【Okaeri Trip】運営の画面の番号：' + n, '運営の画面に入る番号は ' + n + ' です。15分以内に入れてください。\n心当たりがなければ、そのままにしてください。だれにも教えないでください。') === false) { ctx.cache.remove('wait:admin'); fail('mail'); }
+      if (ctx.mail(ops(ctx), '【Okaeri Trip】運営の画面の番号：' + n, '運営の画面に入る番号は ' + n + ' です。15分以内に入れてください。\n心当たりがなければ、そのままにしてください。だれにも教えないでください。') === false) { ctx.cache.remove('wait:admin'); fail('mail'); }
       return { ok: true };
     },
     adminLogin: function (ctx, p) { checkCode(ctx, 'admin', p.code); var k = ctx.uuid() + ctx.uuid(); if (ctx.adm) ctx.adm.add(k, ctx.now.getTime() + ADMIN_DAYS * 86400000); else ctx.cache.put('adm:' + k, '1', 21600); return { admin: k }; },
@@ -489,7 +496,7 @@ var Core = (function () {
       ctx.db.updateGuide(g.token, { status: '登録済み', rank: p.rank === '緑' ? '緑' : '白' });
       mailOr(ctx, g.email, passMail(g, ctx.siteUrl || ''), function () { ctx.db.updateGuide(g.token, old); }); return { ok: true };
     },
-    adminReject: function (ctx, p) { admin(ctx, p); var g = pick(ctx, p); if (g.status !== '審査中') say('「審査中」の人だけ見送りにできます。'); ctx.db.updateGuide(g.token, { status: '見送り' }); return { ok: true }; },
+    adminReject: function (ctx, p) { admin(ctx, p); var g = pick(ctx, p); if (g.status !== '審査中') say('「審査中」の人だけ見送りにできます。'); ctx.db.updateGuide(g.token, { status: '見送り' }); mailOr(ctx, g.email, rejectMail(g), function () { ctx.db.updateGuide(g.token, { status: '審査中' }); }); return { ok: true }; },
     adminContract: function (ctx, p) {
       admin(ctx, p); var g = pick(ctx, p);
       if (g.status !== '登録済み') say('先に動画を合格にしてください。');
@@ -654,22 +661,28 @@ var Core = (function () {
       if (!/^video\/[a-z0-9.+-]+$/.test(type)) fail('video_type');
       if (!(size > 0)) fail('video_type'); if (size > VIDEO_MAX) fail('video_big');
       var k = 'upn:' + g.token, n = +(ctx.cache.get(k) || 0); if (n >= 10) fail('busy'); ctx.cache.put(k, String(n + 1), 21600);
-      var id = ctx.uuid(), url = ctx.files.start({ name: jst(ctx.now).slice(0, 10) + '_' + g.name + (type === 'video/quicktime' ? '.mov' : type === 'video/webm' ? '.webm' : '.mp4'), type: type, size: size });
+      var id = ctx.uuid(), st = ctx.files.start({ name: jst(ctx.now).slice(0, 10) + '_' + g.name + (type === 'video/quicktime' ? '.mov' : type === 'video/webm' ? '.webm' : '.mp4'), type: type, size: size }, (String(ctx.siteUrl).match(/^https:\/\/[^\/]+/) || [''])[0]), url = st.url || st;
       ctx.cache.put('up:' + g.token, JSON.stringify({ id: id, url: url, size: size, next: 0 }), 21600);
-      return { id: id, chunk: CHUNK };
+      return { id: id, chunk: CHUNK, url: st.direct && !p.plain ? url : '' }; // url は、この1本の動画を入れるためだけの送り先。端末からドライブへ直接送れるので速い
+    },
+    // 直接送り終わったとき・途切れたとき。どこまで入ったかは、端末の言うことではなくドライブに聞く
+    videoDone: function (ctx, p) {
+      if (p.id && ctx.cache.get('upok:' + clean(p.token, 80)) === p.id) return { done: true };
+      var g = guideBy(ctx, p.token), u = JSON.parse(ctx.cache.get('up:' + g.token) || 'null'); if (!u || u.id !== p.id) fail('video_again');
+      if (!u.file) { var r = ctx.files.check(u.url, u.size); if (!r) fail('video_again'); if (!r.done) return { next: r.next, done: false }; u.file = r.id; ctx.cache.put('up:' + g.token, JSON.stringify(u), 21600); }
+      return videoEnd(ctx, g, u);
     },
     videoChunk: function (ctx, p) {
       if (p.id && ctx.cache.get('upok:' + clean(p.token, 80)) === p.id) return { next: Math.floor(+p.offset), done: true }; // 最後の返事だけが途切れて、送り直されたとき
       var g = guideBy(ctx, p.token), u = JSON.parse(ctx.cache.get('up:' + g.token) || 'null'), at = Math.floor(+p.offset), data = String(p.data || '');
       if (!u || u.id !== p.id) fail('video_again');
-      var end = function () { got(ctx, g, 'https://drive.google.com/file/d/' + u.file + '/view', u.file); ctx.cache.put('upok:' + g.token, u.id, 21600); ctx.cache.remove('up:' + g.token); return { next: u.size, done: true }; };
-      if (u.file) return end(); // ドライブには入ったのに、表に書けなかったとき
+      if (u.file) return videoEnd(ctx, g, u); // ドライブには入ったのに、表に書けなかったとき
       if (at !== u.next) return { next: u.next, done: false }; // 返事が途切れて送り直されたとき。続きの場所を教える
       var len = Math.floor(data.length * 3 / 4) - (data.slice(-2) === '==' ? 2 : data.slice(-1) === '=' ? 1 : 0);
       if (!/^[A-Za-z0-9+\/]+={0,2}$/.test(data) || len !== Math.min(CHUNK, u.size - at)) fail('video_again');
       var r = ctx.files.put(u.url, at, len, u.size, data);
       if (!r.done) { u.next = r.next == null ? at + len : r.next; ctx.cache.put('up:' + g.token, JSON.stringify(u), 21600); return { next: u.next, done: false }; }
-      u.file = r.id; ctx.cache.put('up:' + g.token, JSON.stringify(u), 21600); return end();
+      u.file = r.id; ctx.cache.put('up:' + g.token, JSON.stringify(u), 21600); return videoEnd(ctx, g, u);
     },
     // 送った動画を、本人が見る。ドライブから少しずつ受け取る
     videoGet: function (ctx, p) { return videoPart(ctx, guideBy(ctx, p.token), p.offset, 'vg'); },
@@ -698,7 +711,7 @@ var Core = (function () {
       // 本人のふりをして口座を変えられたときに気づけるように、両方に知らせる（番号は書かない）
       var en = g.lang === 'en';
       ctx.mail(g.email, en ? 'Okaeri Trip: your bank details were ' + (old ? 'changed' : 'registered') : '【Okaeri Trip】口座を' + (old ? '変更' : '登録') + 'しました', en ? 'Hi ' + g.name + ',\n\nYour bank details were ' + (old ? 'changed' : 'registered') + '.\nIf this was not you, please reply to this email right away.\n\nOkaeri Trip' : g.name + ' 様\n\n報酬を受け取る口座を' + (old ? '変更' : '登録') + 'しました。\n心当たりがないときは、すぐにこのメールへ返信してください。\n\nOkaeri Trip');
-      if (ctx.ownerEmail && (wait || moved)) ctx.mail(ctx.ownerEmail, (wait ? '【確認のお願い】' : '【口座の変更】') + g.name + ' さん', (wait ? (needCard ? '在留カードの写真が届きました。' : '国籍などの答えが変わりました。本人に確かめてください。') + '運営の画面で決めてください。\n' + (ctx.siteUrl || '') + '#/admin\n\n' : '') + (moved ? '口座が変わりました。LINE で本人に確かめるまで、この人は振込ファイルに入りません。確かめたら、「口座」の表の「口座が変わった日」を消してください。' : ''));
+      if (ops(ctx) && (wait || moved)) ctx.mail(ops(ctx), (wait ? '【確認のお願い】' : '【口座の変更】') + g.name + ' さん', (wait ? (needCard ? '在留カードの写真が届きました。' : '国籍などの答えが変わりました。本人に確かめてください。') + '運営の画面で決めてください。\n' + (ctx.siteUrl || '') + '#/admin\n\n' : '') + (moved ? '口座が変わりました。LINE で本人に確かめるまで、この人は振込ファイルに入りません。確かめたら、「口座」の表の「口座が変わった日」を消してください。' : ''));
       return { status: o.status };
     },
     // ツアーのあとの報告。交通費はここで受け取る
@@ -708,7 +721,7 @@ var Core = (function () {
       if (a.paid) fail('paid');
       if (!(n >= 0 && n <= 1000 && n === Math.floor(n))) fail('travel');
       var note = clean(p.note, 600); ctx.db.updateApp(a.id, { travel: String(n), report: note || '報告あり' });
-      if (ctx.ownerEmail) ctx.mail(ctx.ownerEmail, '【ツアーの報告】' + g.name + ' さん ' + a.date + ' ' + TOURS[a.tour].ja, '交通費：' + yen(n) + '円\n\n' + (note || '（ひとことはありません）'));
+      if (ops(ctx)) ctx.mail(ops(ctx), '【ツアーの報告】' + g.name + ' さん ' + a.date + ' ' + TOURS[a.tour].ja, '交通費：' + yen(n) + '円\n\n' + (note || '（ひとことはありません）'));
       return { ok: true };
     },
     code: function (ctx, p) {
@@ -735,9 +748,9 @@ var Core = (function () {
     me: function (ctx, p) {
       var g = guideBy(ctx, p.token), slots = {}, po = payoutOf(ctx, g); welcome(ctx, g);
       if (!g.refCode) { g.refCode = refCode(g); ctx.db.updateGuide(g.token, { refCode: g.refCode }); } // 前から登録している人も、表で紹介コードを探せるように書いておく（同じ作り方なので、何度書いても同じ）
-      slotsOf(ctx).forEach(function (s) { slots[s.id] = s; });
+      var live = g.status === '登録済み'; if (live) slotsOf(ctx).forEach(function (s) { slots[s.id] = s; }); // 合格の前は、案件も応募もまだないので読まない（そのぶん速い）
       var profile = checkProfile(g).value; profile.canWork = true; profile.privacy = true;
-      var apps = ctx.db.apps(), marks = ctx.db.marks(), st = standing(g, apps, marks, ctx.db.hist(), ctx.now), today = jst(ctx.now).slice(0, 10);
+      var apps = live ? ctx.db.apps() : [], marks = live ? ctx.db.marks() : [], st = standing(g, apps, marks, live ? ctx.db.hist() : [], ctx.now), today = jst(ctx.now).slice(0, 10);
       return {
         profile: profile, proof: !!g.proof, refCode: refCode(g), video: g.video ? (g.videoFile ? 'file' : /^https:\/\/drive\.google\.com\/file\//.test(g.video) ? 'sent' : g.video) : '', status: g.status, step: stepOf(g, po), payout: maskPayout(po), rank: rankOn(g, today), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), pause: paused(g, ctx.now), grow: stepOf(g, po) === 'ok' ? grow(Object.assign({}, g, { rank: rankOn(g, today) }), apps, ctx.now) : null, back: st.orig ? { to: st.orig, left: st.left } : null, contract: g.contract === '署名済み' || (g.contract === '署名待ち' && g.signToken) ? g.contract : '未',
         line: member(g) ? (ctx.lineUrl || '') : '',
@@ -784,7 +797,7 @@ var Core = (function () {
       picked.forEach(function (s) {
         ctx.db.addApp({ id: ctx.uuid().slice(0, 8), created: ctx.now.toISOString(), name: g.name, email: g.email, slotId: s.id, tour: s.tour, date: s.date, start: s.start, end: s.end, status: '確認中', token: g.token });
       });
-      if (ctx.ownerEmail) ctx.mail(ctx.ownerEmail, '【応募】' + g.name + ' さん（' + picked.length + '件）', picked.map(function (s) { return '・' + TOURS[s.tour].ja + ' ' + s.date + ' ' + s.start + '〜' + s.end; }).join('\n') + '\n\nスプレッドシートの「応募」で、確定か見送りを決めてください。');
+      if (ops(ctx)) ctx.mail(ops(ctx), '【応募】' + g.name + ' さん（' + picked.length + '件）', picked.map(function (s) { return '・' + TOURS[s.tour].ja + ' ' + s.date + ' ' + s.start + '〜' + s.end; }).join('\n') + '\n\nスプレッドシートの「応募」で、確定か見送りを決めてください。');
       return { count: picked.length };
     },
     // 集合場所に着いた。開始の2時間前から、終わるまで押せる
@@ -830,6 +843,10 @@ var Core = (function () {
     return { subject: '【Okaeri Trip】公式 LINE の追加と口座登録のお願い', body: g.name + ' 様\n\n契約書のご署名を確認しました。ありがとうございます。これからよろしくお願いします。\n\nお願いしたいことが2つあります。\n\n1. 公式 LINE を友だち追加してください\n案件のお知らせや、ツアー当日のご連絡に使います。\n' + line + '\nこのリンクは、署名が終わったガイドの方だけにお送りしています。ほかの方には渡さないでください。\n\n2. 口座を登録してください\n下のリンクからお願いします。終わると、シフトを登録できます。\n' + url + '#/start\n\nOkaeri Trip' };
   }
 
+  function rejectMail(g) {
+    if (g.lang === 'en') return { subject: 'Okaeri Trip: about your application', body: 'Hi ' + g.name + ',\n\nThank you for applying to guide with Okaeri Trip, and for sending us your video. We watched it carefully.\n\nWe are sorry to say that we will not be moving forward with your application this time.\n\nThank you again for your time and interest.\n\nOkaeri Trip' };
+    return { subject: '【Okaeri Trip】選考結果のお知らせ', body: g.name + ' 様\n\nこのたびは、Okaeri Trip のガイドにご応募いただき、ありがとうございました。お送りいただいた動画を拝見しました。\n\n選考の結果、誠に残念ですが、今回はお見送りとさせていただきます。ご希望に沿えず、申し訳ありません。\n\nお忙しいなか、動画の撮影やご登録にお時間をいただき、ありがとうございました。\n\nOkaeri Trip' };
+  }
   function contractMail(g, url, until) {
     if (g.lang === 'en') return { subject: 'Okaeri Trip: your agreement is ready to sign', body: 'Hi ' + g.name + ',\n\nYour Tour Guide Service Agreement is ready. Please log in with this email address, read it, and sign if you agree. An English reference translation is included.\n' + url + '#/contract\n\nPlease sign by ' + until + '. If you have a question, you can write to us on the same page.\n\nOkaeri Trip' };
     return { subject: '【Okaeri Trip】業務委託契約書のご確認とご署名のお願い', body: g.name + ' 様\n\nツアーガイド業務委託契約書の用意ができました。\nこのメールアドレスでログインして内容を読み、同意していただける場合はご署名をお願いします。\n' + url + '#/contract\n\n期限：' + until + ' まで\nわからないところは、同じページから質問できます。\n\nOkaeri Trip' };
@@ -840,7 +857,10 @@ var Core = (function () {
     handle: function (ctx, action, p) {
       try {
         if (!Object.prototype.hasOwnProperty.call(actions, action)) fail('busy');
-        return { ok: true, data: actions[action](ctx, p || {}) };
+        var d = actions[action](ctx, p || {}), out = { ok: true, data: d };
+        // 送ったあとの自分の情報も、同じ返事で渡す（もう1回聞きに行くぶんの待ち時間をなくす）
+        if (p && p.withMe && ['register', 'login', 'update', 'videoDone', 'videoChunk', 'videoLink', 'payout', 'sign'].indexOf(action) >= 0 && !(d && d.done === false)) try { out.me = actions.me(ctx, { token: (d && d.token) || p.token }); } catch (x) { if (ctx.log) ctx.log(x); }
+        return out;
       } catch (e) { if (!e.code && ctx.log) ctx.log(e); return { ok: false, error: e.code || 'busy' }; }
     }
   };

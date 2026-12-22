@@ -25,35 +25,58 @@
 
   function toast(m) { const e = $("#toast"); e.textContent = m; e.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("on"), 5000); }
   const errText = c => { if (String(c).startsWith("say:")) return String(c).slice(4); const k = "err." + c; return STR[S.lang][k] ? t(k) : STR[S.lang]["e." + c] ? t("e." + c) : String(c).startsWith("profile:") ? t("err.form") : t("err.busy"); };
+  // 送っているあいだは「閉じないで」と見せ、閉じようとしたら確かめる
+  const HOLD = ["register", "update", "sign", "payout"]; let held = 0;
+  addEventListener("beforeunload", e => { if (held) { e.preventDefault(); e.returnValue = ""; } });
+  function hold(a) {
+    held++; const f = a === "sign" ? null : $("dialog[open] form") || $("main form"), p = f && document.createElement("p");
+    if (p) { p.className = "fine"; p.setAttribute("role", "status"); f.append(p); p.textContent = t("keep"); }
+    return () => { held--; if (p) p.remove(); };
+  }
   async function call(a, p) {
-    const tk = S.token, at = gen, r = await API.call(a, { ...(tk ? { token: tk } : {}), ...p });
+    const tk = S.token, at = gen, off = HOLD.includes(a) ? hold(a) : null; let r;
+    try { r = await API.call(a, { ...(tk ? { token: tk } : {}), ...p }); } finally { if (off) off(); }
     if (gen !== at) return { ok: false, error: "stale" }; // 待っているあいだにログアウトした。前の人の返事は使わない
     if (!r.ok && r.error === "login" && S.token) { logout(true); if (!/^#\/?(faq|contact)$/.test(location.hash)) location.hash = "#/login"; } // よくある質問は、ログインが切れていても読める
     return r;
   }
   async function refresh() {
-    const at = gen;
-    const [j, m] = await Promise.all([call("jobs"), S.token ? call("me") : null]);
+    const at = gen; if (!S.token) { S.slots = []; S.err = false; return; }
+    // 日程が出るのは、口座の確認まで終わった人だけ。それより前の人の分は聞きに行かない
+    let [m, j] = await Promise.all([call("me"), S.me && S.me.step === "ok" ? call("jobs") : null]);
     if (gen !== at) return;
-    S.err = !j.ok; if (j.ok) S.slots = j.data.slots;
-    if (m && m.ok) S.me = m.data;
-    if (j.ok) { const ok = new Set(S.slots.map(s => s.id)); [...S.sel].forEach(i => { if (!ok.has(i) || why(S.slots.find(s => s.id === i))) S.sel.delete(i); }); keepSel(); }
-    if (S.token && S.me && m && m.ok) store.set("cache", { token: S.token, me: S.me, slots: j.ok ? S.slots : null });
+    if (m.ok) S.me = m.data;
+    if (!j) { if (m.ok && m.data.step === "ok") j = await call("jobs"); else { S.err = !m.ok; if (m.ok) S.slots = []; } if (gen !== at) return; }
+    if (j) S.err = !j.ok; if (j && j.ok) S.slots = j.data.slots;
+    if (j && j.ok) { const ok = new Set(S.slots.map(s => s.id)); [...S.sel].forEach(i => { if (!ok.has(i) || why(S.slots.find(s => s.id === i))) S.sel.delete(i); }); keepSel(); }
+    if (S.me && m.ok) keepMe();
+  }
+  const keepMe = () => store.set("cache", { token: S.token, me: S.me, slots: S.slots });
+  // 送ったあとの自分の情報は、送ったときの返事に入っている。入っていないときだけ、もう一度聞く
+  async function sync(r) {
+    if (!r.me) return refresh();
+    S.me = r.me; if (S.me.step !== "ok") { S.slots = []; S.err = false; keepMe(); return; }
+    keepMe(); refresh().then(() => { if (/^#\/jobs?(\/|$)/.test(location.hash) && !dlg.open) route(true); });
   }
   const keepSel = () => store.set("sel", [...S.sel]);
-  function logout(keep) { gen++; S.token = null; S.me = null; S.slots = []; S.sel.clear(); P.clear(); M.clear(); if (keep !== true) H.clear(); ct = null; cf = {}; ink = []; ["token", "draft", "video", "sel", "manual", "cache"].forEach(k => store.set(k, null)); proof = ""; proofN++; if (dlg.open) dlg.close(); dlg.replaceChildren(); }
+  function logout(keep) { gen++; S.token = null; S.me = null; S.slots = []; S.sel.clear(); P.clear(); M.clear(); if (keep !== true) H.clear(); ct = null; cf = {}; ink = []; ["token", "draft", "video", "sel", "manual", "cache", "ctdone"].forEach(k => store.set(k, null)); proof = ""; proofN++; if (dlg.open) dlg.close(); dlg.replaceChildren(); }
   function dialog(html, on) {
     dlg.innerHTML = html; $$("[data-x]", dlg).forEach(b => b.onclick = () => dlg.close());
     $("#toast").classList.remove("on"); if (on) on(dlg); dlg.showModal();
   }
   dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
-  async function busy(btn, fn) { if (btn.getAttribute("aria-busy")) return; btn.setAttribute("aria-busy", "true"); try { await fn(); } finally { btn.removeAttribute("aria-busy"); } }
+  // 待っているあいだは、ボタンの文字を変えて、動いていることを見せる
+  async function busy(btn, fn) {
+    if (btn.getAttribute("aria-busy")) return; btn.setAttribute("aria-busy", "true");
+    const was = btn.innerHTML, w = t("busy"), on = btn.classList.contains("btn") && setTimeout(() => { btn.style.minWidth = btn.offsetWidth + "px"; btn.textContent = w; }, 300);
+    try { await fn(); } finally { clearTimeout(on); if (on && btn.textContent === w) btn.innerHTML = was; btn.style.minWidth = ""; btn.removeAttribute("aria-busy"); }
+  }
 
   /* ---------- 枠 ---------- */
   function shell(cur) {
     document.documentElement.lang = S.lang;
     $("#skip").textContent = t("skip"); $("#lang").textContent = t("lang"); $("#lang").lang = S.lang === "ja" ? "en" : "ja";
-    const ok = P.step() === "ok", ab = $("#aboutLink"); ab.textContent = t("nav.about"); ab.hidden = !ok; cur === "about" ? ab.setAttribute("aria-current", "page") : ab.removeAttribute("aria-current");
+    const ok = P.step() === "ok";
     $("#nav").innerHTML = (ok ? ["start", "pay", "jobs"] : ["start", "about", "jobs"]).map(k => `<a href="${k === "jobs" && !ok ? "#tours" : "#/" + k}"${cur === k ? ' aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg><span>${t("nav." + k)}</span></a>`).join("");
     const d = $("#demo"); d.hidden = !API.demo;
     if (API.demo) { d.innerHTML = `<div class="wrap"><p>${t("demo")}</p><span>${S.me && S.me.step !== "no" ? `<button type="button" id="dGo">${t("demo." + S.me.step)}</button>` : ""}${cur === "admin" ? "" : `<a href="#/admin">${t("demo.admin")}</a>`}<button type="button" id="dRe">${t("demo.reset")}</button></span></div>`;
@@ -198,8 +221,8 @@
       if (bad.length) { const b = $$("[data-k]", f).find(b => bad.includes(b.dataset.k)); b.scrollIntoView({ block: "center" }); const i = b.querySelector("input"); if (i) i.focus({ preventScroll: true }); return; }
       const pr = o.experience === "pro" ? proof : "";
       busy($("button.btn", f), async () => {
-        if (S.me) { const r = await call("update", { profile: o, proof: pr }); if (!r.ok) return toast(errText(r.error)); proof = ""; await refresh(); location.hash = "#/start"; toast(t("p.updok")); return; }
-        await askCode(o.email, false, code => call("register", { profile: o, website: f.website.value, code, proof: pr }), r => { proof = ""; return t(r.data.exists ? "p.exists" : "p.ok"); }, "#/video");
+        if (S.me) { const r = await call("update", { profile: o, proof: pr, withMe: 1 }); if (!r.ok) return toast(errText(r.error)); proof = ""; await sync(r); location.hash = "#/start"; toast(t("p.updok")); return; }
+        await askCode(o.email, false, code => call("register", { profile: o, website: f.website.value, code, proof: pr, withMe: 1 }), r => { proof = ""; return t(r.data.exists ? "p.exists" : "p.ok"); }, "#/video");
       }); };
   }
   // 白は細いふちで見えるようにし、ゴールドは茶色がかった金色にして、プラチナ（銀色）と見分けられるようにする
@@ -218,7 +241,7 @@
   function pagePrivacy() { main.innerHTML = `<div class="wrap narrow"><h1>${t("pr.h")}</h1><ul class="dots">${t("pr.b").map(x => `<li>${x}</li>`).join("")}</ul>${operator()}</div>`; }
   function pageLogin() {
     main.innerHTML = `<div class="wrap narrow"><h1>${t("login.h")}</h1><p class="lead">${t("login.p")}</p><form id="lf" novalidate><div class="field"><label for="le">${t("p.email")}</label><input id="le" type="email" autocomplete="email" aria-describedby="lee"><p class="err" id="lee"></p></div><button class="btn">${t("login.go")}</button></form></div>`;
-    $("#lf").onsubmit = e => { e.preventDefault(); const v = $("#le").value.trim(), bad = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); $("#lee").textContent = bad ? t("e.email") : ""; $("#le").setAttribute("aria-invalid", bad); if (bad) return $("#le").focus(); busy($("button", e.target), async () => { await askCode(v, true, code => call("login", { email: v, code }), () => t("login.in")); }); };
+    $("#lf").onsubmit = e => { e.preventDefault(); const v = $("#le").value.trim(), bad = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); $("#lee").textContent = bad ? t("e.email") : ""; $("#le").setAttribute("aria-invalid", bad); if (bad) return $("#le").focus(); busy($("button", e.target), async () => { await askCode(v, true, code => call("login", { email: v, code, withMe: 1 }), () => t("login.in")); }); };
   }
 
   /* ---------- 契約書（電子契約） ---------- */
@@ -226,21 +249,34 @@
     const at = gen; if (ctBusy === at) return; ctBusy = at;
     const r = await call("contract", { ua: navigator.userAgent }); if (ctBusy === at) ctBusy = null;
     if (gen !== at) return;
-    ct = r.ok ? r.data : { status: "error" };
-    // 契約書が出し直されていたら、前の契約書への同意・署名は使わない
-    if (ct.contractHash) { const k = ct.id + ct.contractHash; if (cf.key && cf.key !== k) { [1, 2, 3, 4].forEach(n => cf["c" + n] = false); ink = []; } cf.key = k; }
+    const was = ct; if (was && !r.ok) return; // もう出ている契約書は、読み直しに失敗しても消さない
+    ct = r.ok ? r.data : { status: "error" }; keepDone();
+    ctKey();
     if (r.ok && ct.status === "signed" && S.me && S.me.contract !== "署名済み") await refresh();
+    if (was && was.status === ct.status && was.id === ct.id && was.contractHash === ct.contractHash) return; // 中身が同じなら描き直さない（入力や読んでいる場所を動かさない）
     if (location.hash === "#/contract" && !dlg.open) route(true);
+  }
+  // 契約書が出し直されていたら、前の契約書への同意・署名は使わない。契約書を入れたら、いつも呼ぶ
+  const ctKey = () => { if (!ct || !ct.contractHash) return; const k = ct.id + ct.contractHash; if (cf.key && cf.key !== k) { [1, 2, 3, 4].forEach(n => cf["c" + n] = false); ink = []; } cf.key = k; };
+  // 署名した日と番号だけ覚えておき、次に開いたときにすぐ出す
+  const keepDone = () => { if (S.token && ct && ct.status === "signed") store.set("ctdone", { token: S.token, id: ct.id, signedAt: ct.signedAt, mailOk: ct.mailOk }); };
+  const readable = c => !!c && (c.status === "sent" || c.status === "viewed");
+  // 契約書のページを開いたとき。前に読んだ契約書があれば先に出し、裏で新しいものと比べる
+  function openContract() {
+    if (!ct && S.me && S.me.contract === "署名済み") { const c = store.get("ctdone"); if (c && c.token === S.token) ct = { status: "signed", id: c.id, signedAt: c.signedAt, mailOk: c.mailOk }; }
+    if (ct && ct.status === "signed") { ct.fresh = false; return; }
+    if (readable(ct)) { setTimeout(loadContract, 0); return; }
+    ct = null;
   }
   function pageContract() {
     const say = (h, p, extra) => { main.innerHTML = `<div class="wrap narrow"><h1>${t(h)}</h1><p class="lead">${p}</p>${extra || ""}</div>`; };
-    const load = `<div class="wrap narrow"><h1>${t("ct.h")}</h1><div class="empty"><p>${t("load")}</p></div></div>`;
+    const load = `<div class="wrap narrow"><h1>${t("ct.h")}</h1><div class="empty"><p role="status">${t("ct.load")}</p></div></div>`;
     if (!S.token) return say("ct.login", t("ct.loginp"), `<p class="acts left"><a class="btn" href="#/login">${t("login.h")}</a></p>`);
     if (!S.me) { if (!route.ready) { main.innerHTML = load; return; } say("ct.h", t("err.busy"), `<button type="button" class="btn line" id="retry">${t("retry")}</button>`); return bindPick(); }
     if (!ct) { main.innerHTML = load; loadContract(); return; }
     if (ct.status === "error" || ct.status === "unsure") { const un = ct.status === "unsure"; say(un ? "ct.unsure" : "ct.h", t(un ? "ct.unsurep" : "err.busy"), `<p class="acts left"><button type="button" class="btn line" id="again">${t(un ? "ct.check" : "retry")}</button></p>`); $("#again").onclick = () => { ct = null; route(true); }; return; }
     if (ct.status === "none") return say("ct.none", t("ct.nonep"));
-    if (ct.status === "signed") return say("ct.done", t(ct.mailOk === false ? "ct.mailng" : ct.fresh ? "ct.donep" : "ct.signedp"), (ct.id ? `<dl class="facts"><div><dt>${t("ct.no")}</dt><dd>${esc(ct.id)}</dd></div><div><dt>${t("ct.at")}</dt><dd>${esc(ct.signedAt)}</dd></div></dl>` : "") + (lineBtn() ? `<h2>${t("n.lineh")}</h2><p>${t("n.linep")}</p><p class="acts left">${lineBtn()}</p><h2>${t("ct.next")}</h2>` : "") + `<p class="acts left"><a class="btn" href="#/${S.me.step === "payout" ? "payout" : S.me.step === "ok" ? "jobs" : "start"}">${t(S.me.step === "payout" ? "s.go.payout" : S.me.step === "ok" ? "ct.jobs" : "s.see")}</a></p>`);
+    if (ct.status === "signed") return say("ct.done", t(ct.mailOk === false ? "ct.mailng" : ct.fresh ? "ct.donep" : "ct.signedp"), (ct.id ? `<dl class="facts"><div><dt>${t("ct.no")}</dt><dd>${esc(ct.id)}</dd></div><div><dt>${t("ct.at")}</dt><dd>${esc(ct.signedAt)}</dd></div></dl>` : "") + (lineBtn() ? lineBox() + `<h2>${t("ct.next")}</h2>` : "") + `<p class="acts left"><a class="btn" href="#/${S.me.step === "payout" ? "payout" : S.me.step === "ok" ? "jobs" : "start"}">${t(S.me.step === "payout" ? "s.go.payout" : S.me.step === "ok" ? "ct.jobs" : "s.see")}</a></p>`);
     if (ct.status !== "sent" && ct.status !== "viewed") return say("ct.stop", t("ct.stopp", { mail: mail() }));
     const dl = cf.doc || S.lang, v = k => esc(cf[k] != null ? cf[k] : k === "nameKanji" ? S.me.profile.name : "");
     const text = (k, type, ac, help, opt, attr) => `<div class="field" data-k="${k}"><label for="${k}">${t("ct." + k)}${opt ? ` <small>${t("p.opt")}</small>` : ""}</label>${help ? `<p class="help" id="${k}h">${help}</p>` : ""}<input id="${k}" name="${k}" type="${type}" autocomplete="${ac}" value="${v(k)}" ${attr || 'maxlength="200"'} aria-describedby="${help ? k + "h " : ""}${k}e"><p class="err" id="${k}e"></p></div>`;
@@ -270,12 +306,12 @@
       if (first) { const i = $("input:not(:checked)", first) || $("input,#padOpen", first); i ? i.focus() : first.scrollIntoView({ block: "center" }); return; }
       busy($("#go"), async () => {
         $("#wait").textContent = t("ct.wait"); $$("input,button,textarea", main).forEach(x => x.disabled = true); $("#lang").disabled = true;
-        const r = await call("sign", { ua: navigator.userAgent, shownHash: ct.contractHash, signature: $("#pad").toDataURL("image/png"), form: { nameKanji: cf.nameKanji, nameRoman: cf.nameRoman, birthday: b, address: cf.address, phone, strokes: ink.flat().slice(0, 5000), agreeContract: cf.c1, agreeNotEmployment: cf.c2, agreeWorkPermit: cf.c3, agreePrivacy: cf.c4 } });
+        const r = await call("sign", { withMe: 1, ua: navigator.userAgent, shownHash: ct.contractHash, signature: $("#pad").toDataURL("image/png"), form: { nameKanji: cf.nameKanji, nameRoman: cf.nameRoman, birthday: b, address: cf.address, phone, strokes: ink.flat().slice(0, 5000), agreeContract: cf.c1, agreeNotEmployment: cf.c2, agreeWorkPermit: cf.c3, agreePrivacy: cf.c4 } });
         $("#lang").disabled = false; if (r.error === "stale") return;
         let done = r.ok ? { status: "signed", fresh: true, ...r.data } : null;
         // 返事が届かなくても、署名は終わっていることがある。もう一度署名させる前に確かめる
         if (!done && S.token && (r.error === "busy" || r.error === "cs_signed")) { const c = await call("contract", { ua: navigator.userAgent }); if (c.error === "stale") return; if (c.ok && c.data.status === "signed") done = c.data; else if (!c.ok && S.token) { ct = { status: "unsure" }; if (location.hash === "#/contract") { route(true); scrollTo(0, 0); } return; } }
-        if (done) { cf = {}; ink = []; ct = done; await refresh(); if (location.hash === "#/contract") { route(true); scrollTo(0, 0); main.focus({ preventScroll: true }); } else route(true); return; }
+        if (done) { cf = {}; ink = []; ct = done; keepDone(); await sync(r); if (location.hash === "#/contract") { route(true); scrollTo(0, 0); main.focus({ preventScroll: true }); } else route(true); return; }
         if (!$("#sf")) return; // 署名の途中で別のページへ移った
         $$("input,button,textarea", main).forEach(x => x.disabled = false); $("#wait").textContent = ""; $("#se").textContent = errText(r.error); $("#se").scrollIntoView({ block: "center" });
       }); };
@@ -293,8 +329,11 @@
   }
 
   // メールに届いた6けたの番号を入れてもらう。登録とログインの両方で使う
+  let asking = false;
   async function askCode(email, login, send, done, next) {
-    const r = await call("code", { email, login, lang: S.lang });
+    if (asking) return; asking = true; const had = S.token; let r;
+    try { r = await call("code", { email, login, lang: S.lang }); } finally { asking = false; }
+    if (S.token !== had || r.error === "stale") return; // 待っているあいだにログインが終わっていたら、番号はもう聞かない
     if (!r.ok) return toast(errText(r.error));
     dialog(`<h2 id="dlgH">${t("c.h")}</h2><p>${t(login ? "c.pl" : "c.p", { mail: "<b>" + esc(email) + "</b>" })}</p>${API.demo ? `<p class="note">${t("c.demo")}</p>` : ""}<form id="cf" novalidate><div class="field"><label for="cc">${t("c.l")}</label><input id="cc" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-describedby="cce"><p class="err" id="cce" role="alert"></p></div><div class="acts"><button type="button" class="btn line" data-x>${t("ap.n")}</button><button class="btn">${t("c.go")}</button></div></form>`, d => {
       $("#cf", d).onsubmit = e => { e.preventDefault(); const i = $("#cc", d), code = i.value.normalize("NFKC").replace(/\D/g, ""); $("#cce", d).textContent = "";
@@ -303,21 +342,24 @@
           const x = await send(code);
           if (!x.ok) { $("#cce", d).textContent = errText(x.error); return i.focus(); }
           logout(); S.slots = null; S.token = x.data.token; store.set("token", S.token); // 前の人の情報と入力の途中を、先に全部消す
-          await refresh();
-          dlg.close(); location.hash = S.back || (S.me && S.me.step === "video" && next) || (S.me && (S.me.step !== "ok" || !S.me.shift || !S.me.shift.days) ? "#/start" : "#/jobs"); toast(done(x)); }); }; });
+          // 前の画面のボタンをもう一度押せないようにしてから、自分の情報を読む（番号が2回出るのを防ぐ）
+          main.innerHTML = `<div class="wrap narrow"><div class="empty"><p role="status">${t("load")}</p></div></div>`; await sync(x);
+          if (dlg.open) dlg.close(); location.hash = S.back || (S.me && S.me.step === "video" && next) || (S.me && (S.me.step !== "ok" || !S.me.shift || !S.me.shift.days) ? "#/start" : "#/jobs"); toast(done(x)); }); }; });
   }
 
-  const P = makeSteps({ profileFacts: () => profileFacts(), logout: () => logout(), joined: () => toManual() ? `${lineBtn() ? `<h2>${t("n.lineh")}</h2><p>${t("n.linep")}</p><p class="acts left">${lineBtn()}</p>` : ""}${toManual()}` : "", $, $$, S, RC, rankName, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail, close: () => dlg.close(), open: () => dlg.open, ready: () => route.ready });
+  const P = makeSteps({ profileFacts: () => profileFacts(), logout: () => logout(), joined: () => toManual() ? lineBox() + toManual() : "", sync, contract: v => { if (v && !ct) { ct = v; ctKey(); } return readable(ct) ? ct : null; }, $, $$, S, RC, rankName, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail, close: () => dlg.close(), open: () => dlg.open, ready: () => route.ready });
   const H = makeHelp({ S, esc, call, busy, main });
   const M = makeManual({ S, store, t, esc, call, main, errText });
-  const lineBtn = () => S.me && /^https:\/\//.test(S.me.line) ? `<a class="btn line" href="${esc(S.me.line)}" target="_blank" rel="noopener">${t("n.line")}</a>` : ""; // URL は、署名が確かめられた人にだけ受け口から届く
+  const lineBtn = () => S.me && /^https:\/\//.test(S.me.line) ? `<a class="btn line" href="${esc(S.me.line)}" >${t("n.line")}</a>` : ""; // URL は、署名が確かめられた人にだけ受け口から届く
+  // 同じ画面で開く。別のタブにすると、iPhone で LINE が開かないことがある。開けない人のために ID も見せる
+  const lineBox = () => { const b = lineBtn(), id = b && (decodeURIComponent(S.me.line).match(/@[a-z0-9]+/i) || [""])[0]; return b ? `<h2>${t("n.lineh")}</h2><p>${t("n.linep")}</p><p class="acts left">${b}</p>${id ? `<p class="fine">${t("n.lineid", { id: "<b>" + esc(id) + "</b>" })}</p>` : ""}` : ""; };
   const toManual = () => S.me && S.me.status === "登録済み" && S.me.contract === "署名済み" ? `<p class="tomn"><a href="#/manual">${t("mn.h")}</a><span>${t("mn.sub")}</span></p>` : "";
   const jobsTop = () => { pageJobs(""); H.add(); }; // よくある質問とお問い合わせは、案件の一覧の下に出す
   async function route(stay) {
     const h = location.hash.replace(/^#\/?/, "").split("/");
     if (h[0] === "main") return;
     if (dlg.open) dlg.close();
-    const jump = ["faq", "contact", "tours"].includes(h[0]) ? h[0] : "", back = H.hold(), p = jump ? "jobs" : h[0] || "jobs"; if (p === "admin" && stay !== true) P.leaveAdmin(); if (p !== "profile") S.edit = false; if (p === "contract" && stay !== true) ct = null;
+    const jump = ["faq", "contact", "tours"].includes(h[0]) ? h[0] : "", back = H.hold(), p = jump ? "jobs" : h[0] || "jobs"; if (p === "admin" && stay !== true) P.leaveAdmin(); if (p !== "profile") S.edit = false; if (p === "contract" && stay !== true) openContract();
     if (["contract", "payout", "manual"].includes(p) && !S.token) S.back = "#/" + p; else if (p !== "login") S.back = null; // 契約書を読みに来た人は、ログインしたら契約書へ戻す
     shell(p === "job" ? "jobs" : p);
     const pages = { jobs: () => h[1] === "next" || h[1] === "past" ? pageJobs(h[1]) : jobsTop(), job: () => pageJob(h[1]), start: P.pageStart, video: P.pageVideo, payout: P.pagePayout, pay: P.pagePay, admin: P.pageAdmin, profile: () => { const f = $("#pf"); if (stay === true && f && f.dataset.lang === S.lang && f.dataset.who === (S.token || "") && (!S.token || S.me)) return; pageProfile(); }, news: P.pageStart, about: pageAbout, privacy: pagePrivacy, contract: pageContract, login: pageLogin, manual: () => M.page(stay) };
@@ -325,7 +367,7 @@
     const h1 = $("h1", main); document.title = (h1 && p !== "jobs" ? h1.textContent : t("jobs.h")) + "｜Okaeri Trip";
     if (!jump) H.leave(); if (stay === true) back(); else if (jump) H.jump(jump); else { scrollTo(0, 0); if (route.ran) main.focus({ preventScroll: true }); } route.ran = true;
     // 運営が決めた結果をすぐ見られるよう、開くたびに読み直す
-    if (stay !== true && route.ready && S.token && (["news", "start", "pay"].includes(p) || (p === "jobs" && P.step() !== "ok") || h[1] === "next" || h[1] === "past")) { const at = location.hash; await refresh(); if (location.hash === at && !dlg.open) route(true); }
+    if (stay !== true && route.ready && S.token && (["news", "start", "pay"].includes(p) || (p === "jobs" && P.step() !== "ok") || h[1] === "next" || h[1] === "past")) { const at = location.hash; const old = JSON.stringify([S.me, S.slots, S.err]); await refresh(); if (location.hash === at && !dlg.open && JSON.stringify([S.me, S.slots, S.err]) !== old) route(true); }
   }
   $("#skip").onclick = e => { e.preventDefault(); main.focus(); };
   $("#lang").onclick = () => { S.lang = S.lang === "ja" ? "en" : "ja"; store.set("lang", S.lang); route(true); };
