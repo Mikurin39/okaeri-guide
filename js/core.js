@@ -12,7 +12,9 @@ var Core = (function () {
                  meetJa: 'JR原宿駅 西口', meetEn: 'JR Harajuku Station, West Exit', endJa: '浅草寺の近く', endEn: 'Near Senso-ji' }
   };
   // ガイドの評価制度 第9版（2026-11-30）
-  var RATES = { '緑': 1300, '青': 1400, '銀': 1500, '黒': 1600, '金': 1800 };
+  var RATES = { '白': 1300, '緑': 1400, 'ゴールド': 1500, 'プラチナ': 1600, 'ブラック': 1800 };
+  // 12/22 に名前を変えた。前の名前 → 今の名前（表の古い値を一度だけ置きかえるのに使う。「緑」は前と今で意味がちがうので注意）
+  var OLD_RANK = { '緑': '白', '青': '緑', '銀': 'ゴールド', '黒': 'プラチナ', '金': 'ブラック' };
   var BIG_GROUP = 6, BIG_PLUS = 700;
   var ACTIVE = ['確認中', '確定'];
   // 期限が切れる・あとで見られなくなるリンク
@@ -54,7 +56,7 @@ var Core = (function () {
     return s;
   }
   function pay(slot, rank) {
-    var base = RATES[rank] || RATES['緑'], plus = slot.guests >= BIG_GROUP ? BIG_PLUS : 0, min = minutes(slot);
+    var base = RATES[rank] || RATES['白'], plus = slot.guests >= BIG_GROUP ? BIG_PLUS : 0, min = minutes(slot);
     return { base: base, plus: plus, minutes: min, total: Math.round((base + plus) * min / 60) };
   }
   function overlap(a, b) { return a.date === b.date && ms(a.date, a.start) < ms(b.date, b.end) && ms(b.date, b.start) < ms(a.date, a.end); }
@@ -96,7 +98,7 @@ var Core = (function () {
     return { value: o, bad: bad };
   }
 
-  // 「有料で20回以上・全国通訳案内士」と答えた人は、青から始められるので、証明の写真を出してもらう
+  // 「有料で20回以上・全国通訳案内士」と答えた人は、緑から始められるので、証明の写真を出してもらう
   var PROOF = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   function proofOk(v) { return typeof v === 'string' && v.length < 1400000 && PROOF.test(v); }
   // 紹介コード。登録のときに表へ書いたものを使う（まだない人は、番号から同じ作り方で出す）
@@ -140,11 +142,11 @@ var Core = (function () {
 
   /* ---- 毎月の支払い ---- */
   // ランクが上がる条件（契約書の別紙と同じ）
-  var CLIMB = [['青', 3, 1], ['銀', 10, 3], ['黒', 25, 8], ['金', 50, 15]];
+  var CLIMB = [['緑', 3, 1], ['ゴールド', 10, 3], ['プラチナ', 25, 8], ['ブラック', 50, 15]];
   // その人が、いま何回・何件で、次のランクまであとどれだけか。中止の回と、まだ終わっていない回は数えない
   function grow(g, apps, now) {
     var tours = int(g.toursAdd) + apps.filter(function (a) { var d = normDate(a.date), e = normTime(a.end); return a.token === g.token && on(a) && a.done !== '確認' && d && e && ms(d, e) < now.getTime(); }).length;
-    var stars = int(g.stars), rank = RATES[g.rank] ? g.rank : '緑', order = Object.keys(RATES), next = null, reach = rank;
+    var stars = int(g.stars), rank = RATES[g.rank] ? g.rank : '白', order = Object.keys(RATES), next = null, reach = rank;
     CLIMB.forEach(function (c) {
       if (order.indexOf(c[0]) <= order.indexOf(rank)) return;
       var left = { tours: Math.max(0, c[1] - tours), stars: Math.max(0, c[2] - stars) };
@@ -164,7 +166,7 @@ var Core = (function () {
   function month1(date) { var y = +date.slice(0, 4), m = +date.slice(5, 7); return (m === 12 ? y + 1 : y) + '-' + pad(m === 12 ? 1 : m + 1) + '-01'; }
   function monthsBefore(date, n) { var d = new Date(Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1 - n, 1)), last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); return d.toISOString().slice(0, 8) + pad(Math.min(last, +date.slice(8, 10))); }
   // その日のツアーに使うランク。上がる日（nextFrom）が決まっていれば、その日からのツアーは新しいランク
-  function rankOn(g, date) { var n = normDate(g.nextFrom); return RATES[g.nextRank] && n && normDate(date) >= n ? g.nextRank : RATES[g.rank] ? g.rank : '緑'; }
+  function rankOn(g, date) { var n = normDate(g.nextFrom); return RATES[g.nextRank] && n && normDate(date) >= n ? g.nextRank : RATES[g.rank] ? g.rank : '白'; }
   function paused(g, now) { var d = normDate(g.pause); return d && d >= jst(now).slice(0, 10) ? d : ''; }
   function startMs(a) { return ms(normDate(a.date), normTime(a.start)); }
   function endMs(a) { return ms(normDate(a.date), normTime(a.end)); }
@@ -195,7 +197,7 @@ var Core = (function () {
     var times = function (date) { var from = monthsBefore(date, EXCUSE_MONTHS), s = {}; bad.forEach(function (m) { var d = normDate(m.date); if (d > from && d <= date) s[m.appId] = 1; }); return Object.keys(s).length; };
     var pool = mine.filter(function (m) { return has(ATTEND, m.kind) && !has(used, m.id) && !has(wait, m); }), many = [];
     pool.forEach(function (m) { var from = monthsBefore(normDate(m.date), EXCUSE_MONTHS), w = pool.filter(function (x) { var d = normDate(x.date); return d > from && d <= normDate(m.date); }); if (w.length >= EXCUSE_MAX && w.some(function (x) { return !has(skipB, x.id); })) many = w; });
-    var o = { rank: RATES[g.rank] ? g.rank : '緑', orig: orig, top: top, left: 0, wait: 0, pending: null }, low = plan ? real : order[order.indexOf(cur) - 1] || '';
+    var o = { rank: RATES[g.rank] ? g.rank : '白', orig: orig, top: top, left: 0, wait: 0, pending: null }, low = plan ? real : order[order.indexOf(cur) - 1] || '';
     // 取り消しは、ツアーの日より前に記録されることがある。早いほうの時刻から数え直す
     bad.forEach(function (m) { base = Math.max(base, Math.min(at(m.date + 'T' + (normTime(m.end) || '23:59')) || Infinity, at(m.created) || Infinity)); });
     if (wait.length) o.pending = { type: 'down', rule: 'a', marks: wait.filter(function (m) { return m.appId === wait[0].appId; }), from: cur, to: low };
@@ -217,7 +219,7 @@ var Core = (function () {
     if (m.excuse && m.kind === ABSENT) { n[ABSENT] = 'absence'; j[ABSENT] = '欠席'; }
     return en ? normDate(m.date) + ' ' + (T ? T.en : '') + ': ' + n[m.kind] : normDate(m.date) + ' ' + (T ? T.ja : '') + '：' + j[m.kind];
   }
-  var EN_RANK = { '緑': 'Green', '青': 'Blue', '銀': 'Silver', '黒': 'Black', '金': 'Gold' };
+  var EN_RANK = { '白': 'White', '緑': 'Green', 'ゴールド': 'Gold', 'プラチナ': 'Platinum', 'ブラック': 'Black' };
   // ランクが変わるとき・しばらく頼まないときに、本人へ送るメール
   function rankMail(g, q, pause, url) {
     var en = g.lang === 'en', low = q.type === 'down' && q.to, list = q.marks.map(function (m) { return (en ? '- ' : '・') + markText(m, en); }).join('\n'), rk = function (r) { return en ? EN_RANK[r] + ' (JPY ' + yen(RATES[r]) + ' per hour)' : r + 'ランク（1時間 ' + yen(RATES[r]) + '円）'; };
@@ -398,7 +400,7 @@ var Core = (function () {
   function got(ctx, g, url, file) {
     if (g.status !== '動画待ち' && g.status !== '審査中') fail('video_closed'); // 送っているあいだに合否が決まった
     ctx.db.updateGuide(g.token, { video: url, videoFile: file || '', status: '審査中' });
-    if (ctx.ownerEmail) ctx.mail(ctx.ownerEmail, '【動画が届きました】' + g.name + ' さん', '動画の審査をお願いします。\n\n名前：' + g.name + '\n最寄り駅：' + g.station + '\n動画：' + url + (g.experience === 'pro' ? '\n\n有料ガイド20回以上、または全国通訳案内士と答えています。確かめられたら、合格のときに「青」を選んでください。' : '') + '\n\n運営の画面：' + (ctx.siteUrl || '') + '#/admin');
+    if (ctx.ownerEmail) ctx.mail(ctx.ownerEmail, '【動画が届きました】' + g.name + ' さん', '動画の審査をお願いします。\n\n名前：' + g.name + '\n最寄り駅：' + g.station + '\n動画：' + url + (g.experience === 'pro' ? '\n\n有料ガイド20回以上、または全国通訳案内士と答えています。確かめられたら、合格のときに「緑」を選んでください。' : '') + '\n\n運営の画面：' + (ctx.siteUrl || '') + '#/admin');
   }
   function maskPayout(po) { return po ? { status: po.status, text: po.bank + ' ' + po.branch, type: po.type, last: String(po.number).slice(-3), holder: po.holder, nation: po.nation, resident: po.resident, visa: po.visa, visaUntil: po.visaUntil } : null; }
 
@@ -464,7 +466,7 @@ var Core = (function () {
     adminPass: function (ctx, p) {
       admin(ctx, p); var g = pick(ctx, p), old = { status: g.status, rank: g.rank };
       if (g.status !== '審査中') say('「審査中」の人だけ合格にできます（いまは「' + g.status + '」）。');
-      ctx.db.updateGuide(g.token, { status: '登録済み', rank: p.rank === '青' ? '青' : '緑' });
+      ctx.db.updateGuide(g.token, { status: '登録済み', rank: p.rank === '緑' ? '緑' : '白' });
       mailOr(ctx, g.email, passMail(g, ctx.siteUrl || ''), function () { ctx.db.updateGuide(g.token, old); }); return { ok: true };
     },
     adminReject: function (ctx, p) { admin(ctx, p); var g = pick(ctx, p); if (g.status !== '審査中') say('「審査中」の人だけ見送りにできます。'); ctx.db.updateGuide(g.token, { status: '見送り' }); return { ok: true }; },
@@ -619,7 +621,7 @@ var Core = (function () {
       checkCode(ctx, c.value.email, p.code);
       var same = ctx.db.guides().filter(function (g) { return g.email === c.value.email; })[0];
       if (same) return { token: same.token, exists: true }; // 登録済みの人。メールは確かめたので、そのままログイン
-      var g = c.value; g.token = ctx.uuid(); g.gid = ctx.uuid(); g.video = ''; g.status = '動画待ち'; g.rank = '緑'; g.contract = '未'; g.created = ctx.now.toISOString();
+      var g = c.value; g.token = ctx.uuid(); g.gid = ctx.uuid(); g.video = ''; g.status = '動画待ち'; g.rank = '白'; g.contract = '未'; g.created = ctx.now.toISOString();
       g.proof = g.experience === 'pro' ? ctx.files.image('経験の証明_' + g.name, p.proof) : '';
       var codes = ctx.db.guides().map(refCode), hex = String(g.gid).replace(/[^0-9a-f]/gi, '').toUpperCase(), n = 8; while (codes.indexOf('OT' + hex.slice(0, n)) >= 0 && n < hex.length) n += 2; g.refCode = 'OT' + hex.slice(0, n);
       ctx.db.addGuide(g);
@@ -820,7 +822,7 @@ var Core = (function () {
   }
 
   return {
-    TOURS: TOURS, RATES: RATES, BIG_GROUP: BIG_GROUP, ASK_KINDS: ASK_KINDS, checkAsk: checkAsk, pay: pay, payDate: payDate, overlap: overlap, normSlot: normSlot, videoProblem: videoProblem, checkProfile: checkProfile, confirmMail: confirmMail, passMail: passMail, contractMail: contractMail, syncContract: syncContract, welcome: welcome, blocked: blocked, ready: ready, stepOf: stepOf, checkPayout: checkPayout, bankName: bankName, grow: grow, rankOn: rankOn, nowStamp: nowStamp, standing: standing, pendings: pendings, pendText: pendText, late: late, settle: settle, paused: paused, payments: payments, isOpen: isOpen, total: total, num: num, bankCsv: bankCsv, statementMail: statementMail, VISAS: VISAS, tourKey: tourKey, VIDEO_MAX: VIDEO_MAX, normDate: normDate, normTime: normTime,
+    TOURS: TOURS, RATES: RATES, OLD_RANK: OLD_RANK, BIG_GROUP: BIG_GROUP, ASK_KINDS: ASK_KINDS, checkAsk: checkAsk, pay: pay, payDate: payDate, overlap: overlap, normSlot: normSlot, videoProblem: videoProblem, checkProfile: checkProfile, confirmMail: confirmMail, passMail: passMail, contractMail: contractMail, syncContract: syncContract, welcome: welcome, blocked: blocked, ready: ready, stepOf: stepOf, checkPayout: checkPayout, bankName: bankName, grow: grow, rankOn: rankOn, nowStamp: nowStamp, standing: standing, pendings: pendings, pendText: pendText, late: late, settle: settle, paused: paused, payments: payments, isOpen: isOpen, total: total, num: num, bankCsv: bankCsv, statementMail: statementMail, VISAS: VISAS, tourKey: tourKey, VIDEO_MAX: VIDEO_MAX, normDate: normDate, normTime: normTime,
     handle: function (ctx, action, p) {
       try {
         if (!Object.prototype.hasOwnProperty.call(actions, action)) fail('busy');

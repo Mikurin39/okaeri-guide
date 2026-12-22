@@ -14,7 +14,7 @@
   const day = (d, long) => new Intl.DateTimeFormat(S.lang === "ja" ? "ja-JP" : "en-GB", { timeZone: "UTC", month: long ? "long" : "numeric", day: "numeric", weekday: "short", ...(long === "y" ? { year: "numeric" } : {}), ...(S.lang === "en" ? { month: "short" } : {}) }).format(new Date(d + "T00:00:00Z"));
   const span = s => s.start.replace(/^0/, "") + (S.lang === "ja" ? "〜" : " to ") + s.end;
   const dur = m => Math.floor(m / 60) + t("h") + (m % 60 ? (S.lang === "ja" ? "" : " ") + (m % 60) + t("m") : "");
-  const base = k => Core.pay({ date: "2026-01-01", start: T(k).start, end: T(k).end, guests: 0 }, S.me ? S.me.rank : "緑"), pay = s => Core.pay(s, S.me ? Core.rankOn(S.me, s.date) : "緑");
+  const base = k => Core.pay({ date: "2026-01-01", start: T(k).start, end: T(k).end, guests: 0 }, S.me ? S.me.rank : "白"), pay = s => Core.pay(s, S.me ? Core.rankOn(S.me, s.date) : "白");
   const money = n => S.lang === "ja" ? yen(n) + "円" : "¥" + yen(n);
   const payText = p => money(p.total);
   const mail = () => `<a href="mailto:${CONFIG.CONTACT_EMAIL}?subject=${encodeURIComponent(t("mail.sub"))}">${CONFIG.CONTACT_EMAIL}</a>`;
@@ -202,8 +202,9 @@
         await askCode(o.email, false, code => call("register", { profile: o, website: f.website.value, code, proof: pr }), r => { proof = ""; return t(r.data.exists ? "p.exists" : "p.ok"); }, "#/video");
       }); };
   }
-  const RC = { "緑": "#3f8f5f", "青": "#2f5fae", "銀": "#a5a9b0", "黒": "#1f1c19", "金": "#c9a23a" }, RE = { "緑": "Green", "青": "Blue", "銀": "Silver", "黒": "Black", "金": "Gold" };
-  const rankName = r => S.lang === "ja" ? r : RE[r];
+  // 白は細いふちで見えるようにし、ゴールドは茶色がかった金色にして、プラチナ（銀色）と見分けられるようにする
+  const RC = { "白": "#ffffff", "緑": "#3f8f5f", "ゴールド": "#a8823a", "プラチナ": "#c3c8cf", "ブラック": "#1f1c19" }, RE = { "白": "White", "緑": "Green", "ゴールド": "Gold", "プラチナ": "Platinum", "ブラック": "Black", "青": "Blue", "銀": "Silver", "黒": "Black", "金": "Gold" };
+  const rankName = r => S.lang === "ja" ? r : RE[r] || r; // 青・銀・黒・金は、12/22 より前に署名した契約書に書いてある名前
 
   /* ---------- そのほか ---------- */
   function operator() { const o = CONFIG.OPERATOR, v = x => x ? esc(x) : `<em>${t("op.todo")}</em>`; return `<h2>${t("op.h")}</h2><dl class="facts"><div><dt>${t("op.name")}</dt><dd>${v(o.name)}</dd></div><div><dt>${t("op.rep")}</dt><dd>${v(o.rep)}</dd></div><div><dt>${t("op.addr")}</dt><dd>${v(o.address)}</dd></div><div><dt>${t("op.mail")}</dt><dd>${mail()}</dd></div></dl>`; }
