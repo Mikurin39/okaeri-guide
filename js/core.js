@@ -383,6 +383,10 @@ var Core = (function () {
     var k = 'welcome:' + g.token; if (!member(g) || g.welcomed || !ctx.lineUrl || ctx.cache.get(k)) return; ctx.cache.put(k, '1', 600);
     try { var m = welcomeMail(g, ctx.siteUrl || '', ctx.lineUrl); if (ctx.mail(g.email, m.subject, m.body) === false) return; g.welcomed = jst(ctx.now).slice(0, 10); ctx.db.updateGuide(g.token, { welcomed: g.welcomed }); } catch (e) { ctx.log(e); }
   }
+  // その人専用のシフトのページ。口座の確認まで終わった人だけに出す。読めないときも、ほかの画面は止めない
+  function shiftOf(ctx, g) {
+    try { return (ctx.shift && ctx.shift(g.email)) || { url: '', days: 0 }; } catch (e) { ctx.log(e); return { url: '', days: 0 }; }
+  }
   // どのガイドの契約書か。電子契約のしくみの側で毎回照らし合わせる（鍵が別の人の行に入っても、開けないように）
   function ref(g) { return g.gid; }
   // 表の「契約書」は手で変えられるので、確定の前に 電子契約のしくみの記録と合わせる。つながらないときは「不明」
@@ -554,8 +558,8 @@ var Core = (function () {
       if (String(p.ver || '') !== String(q.updated)) say('画面を開いたあとに、本人が出し直しています。「読み直す」を押して、新しい内容を確かめてください。');
       ctx.db.setPayout({ token: g.token, status: yes ? '確認済み' : '出し直し', checked: jst(ctx.now).slice(0, 10), front: '', back: '' });
       pics.forEach(function (x) { if (x) ctx.files.trash(x); });
-      var en = g.lang === 'en', url = (ctx.siteUrl || '') + (yes ? '#/jobs' : '#/payout');
-      ctx.mail(g.email, en ? (yes ? 'Okaeri Trip: you can now apply for tours' : 'Okaeri Trip: please send your residence card again') : yes ? '【Okaeri Trip】案件に応募できるようになりました' : '【Okaeri Trip】在留カードをもう一度お送りください', (en ? 'Hi ' + g.name + ',\n\n' + (yes ? 'Your registration is complete. You can now see open tours and apply.' : 'We could not confirm your residence card. Please check the photos and the expiry date, and send them again.') : g.name + ' 様\n\n' + (yes ? '登録がすべて終わりました。募集中のツアーを見て、応募できます。' : '在留カードを確認できませんでした。写真と期限を確かめて、もう一度お送りください。')) + '\n' + url + '\n\nOkaeri Trip');
+      var en = g.lang === 'en', url = (ctx.siteUrl || '') + (yes ? '#/start' : '#/payout');
+      ctx.mail(g.email, en ? (yes ? 'Okaeri Trip: please add your shifts' : 'Okaeri Trip: please send your residence card again') : yes ? '【Okaeri Trip】シフトを登録してください' : '【Okaeri Trip】在留カードをもう一度お送りください', (en ? 'Hi ' + g.name + ',\n\n' + (yes ? 'Your registration is complete. Next, please add your shifts from the page below. The button can take about 10 minutes to appear.' : 'We could not confirm your residence card. Please check the photos and the expiry date, and send them again.') : g.name + ' 様\n\n' + (yes ? '登録がすべて終わりました。次は、下のページからシフトを登録してください。ボタンが出るまで、10分ほどかかることがあります。' : '在留カードを確認できませんでした。写真と期限を確かめて、もう一度お送りください。')) + '\n' + url + '\n\nOkaeri Trip');
       return { ok: true };
     },
     // 1回目は中身を見せるだけ。同じ中身のまま2回目が来たら、確定してメールする
@@ -728,6 +732,7 @@ var Core = (function () {
       return {
         profile: profile, proof: !!g.proof, refCode: refCode(g), video: g.video ? (g.videoFile ? 'file' : /^https:\/\/drive\.google\.com\/file\//.test(g.video) ? 'sent' : g.video) : '', status: g.status, step: stepOf(g, po), payout: maskPayout(po), rank: rankOn(g, today), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), pause: paused(g, ctx.now), grow: stepOf(g, po) === 'ok' ? grow(Object.assign({}, g, { rank: rankOn(g, today) }), apps, ctx.now) : null, back: st.orig ? { to: st.orig, left: st.left } : null, contract: g.contract === '署名済み' || (g.contract === '署名待ち' && g.signToken) ? g.contract : '未',
         line: member(g) ? (ctx.lineUrl || '') : '',
+        shift: stepOf(g, po) === 'ok' ? shiftOf(ctx, g) : null,
         apps: apps.filter(function (a) { return a.token === g.token; }).map(function (a) {
           var s = { id: a.slotId, tour: a.tour, date: a.date, start: a.start, end: a.end, guests: parseInt(a.guests, 10) || (slots[a.slotId] || {}).guests || 0 };
           var r = publicSlot(s); r.appId = a.id; r.status = a.status; r.created = a.created; r.total = parseInt(a.total, 10) || 0; r.travel = int(a.travel); r.adjust = int(a.adjust); r.off = a.done === '中止'; r.report = !!a.report; r.paid = /^\d{4}-\d\d$/.test(a.paid) ? a.paid : ''; r.fixed = !!a.paid; r.past = ms(s.date, s.end) < ctx.now.getTime();
@@ -806,14 +811,14 @@ var Core = (function () {
     return apps.some(function (x) { return x.id !== a.id && x.token === a.token && on(x) && overlap(x, slot); }) ? 'overlap' : '';
   }
   function passMail(g, url) {
-    if (g.lang === 'en') return { subject: 'Okaeri Trip: you passed the video check', body: 'Hi ' + g.name + ',\n\nThank you for your video. You passed our video check.\n\nNext is your freelance agreement. We will email you when it is ready to sign on the site. Once you have signed, we will send you our official LINE link. After that, register your bank details and you can apply for open tours.\nWe have only just started running tours, so there may be few jobs at first. We will give you a script for each tour before the day.\n\nOkaeri Trip' };
-    return { subject: '【Okaeri Trip】動画の合格のお知らせ', body: g.name + ' 様\n\n動画をお送りいただき、ありがとうございました。動画は合格です。\n\n次は、業務委託契約書です。サイトの「契約書」のページにお出しします。用意ができたらメールでお知らせしますので、電子でご署名をお願いします。ご署名を確認できたら、公式 LINE の友だち追加リンクをお送りします。そのあと口座を登録すると、募集中のツアーに応募できます。\nツアーは始めたばかりのため、案件が少ない時期があります。担当が決まったら、ツアーごとの台本をお渡しします。\n\nOkaeri Trip' };
+    if (g.lang === 'en') return { subject: 'Okaeri Trip: you passed the video check', body: 'Hi ' + g.name + ',\n\nThank you for your video. You passed our video check.\n\nNext is your freelance agreement. We will email you when it is ready to sign on the site. Once you have signed, we will send you our official LINE link. After that, register your bank details and you can add your shifts.\nWe have only just started running tours, so there may be few jobs at first. We will give you a script for each tour before the day.\n\nOkaeri Trip' };
+    return { subject: '【Okaeri Trip】動画の合格のお知らせ', body: g.name + ' 様\n\n動画をお送りいただき、ありがとうございました。動画は合格です。\n\n次は、業務委託契約書です。サイトの「契約書」のページにお出しします。用意ができたらメールでお知らせしますので、電子でご署名をお願いします。ご署名を確認できたら、公式 LINE の友だち追加リンクをお送りします。そのあと口座を登録すると、シフトを登録できます。\nツアーは始めたばかりのため、案件が少ない時期があります。担当が決まったら、ツアーごとの台本をお渡しします。\n\nOkaeri Trip' };
   }
 
   // 署名が確かめられた人に送る。公式 LINE の URL を出すメールは、これだけ
   function welcomeMail(g, url, line) {
-    if (g.lang === 'en') return { subject: 'Okaeri Trip: add us on LINE', body: 'Hi ' + g.name + ',\n\nYour agreement is signed. Thank you, and welcome to the team.\n\nPlease add our official LINE account. We use it for day-to-day messages and on tour days.\n' + line + '\n\nThis link is for guides who have signed. Please do not share it.\n\nThe guide manual (in Japanese), with the urgent phone number, is here. Log in with this email address to read it.\n' + url + '#/manual\n\nNext, register your bank details on the site. Then you can apply for open tours.\n' + url + '#/start\n\nOkaeri Trip' };
-    return { subject: '【Okaeri Trip】公式 LINE のご案内', body: g.name + ' 様\n\n契約書のご署名を確認しました。ありがとうございます。これからよろしくお願いします。\n\n下のリンクから、公式 LINE を友だち追加してください。ふだんのご連絡と、ツアー当日のご連絡に使います。\n' + line + '\n\nこのリンクは、署名が終わったガイドの方だけにお送りしています。ほかの方には渡さないでください。\n\n当日のお願いと急ぎの電話番号は、ガイドマニュアルにあります。このメールアドレスでログインすると見られます。\n' + url + '#/manual\n\n次は、口座の登録です。終わると、募集中のツアーに応募できます。\n' + url + '#/start\n\nOkaeri Trip' };
+    if (g.lang === 'en') return { subject: 'Okaeri Trip: add us on LINE', body: 'Hi ' + g.name + ',\n\nYour agreement is signed. Thank you, and welcome to the team.\n\nPlease add our official LINE account. We use it for day-to-day messages and on tour days.\n' + line + '\n\nThis link is for guides who have signed. Please do not share it.\n\nThe guide manual (in Japanese), with the urgent phone number, is here. Log in with this email address to read it.\n' + url + '#/manual\n\nNext, register your bank details on the site. Then you can add your shifts.\n' + url + '#/start\n\nOkaeri Trip' };
+    return { subject: '【Okaeri Trip】公式 LINE のご案内', body: g.name + ' 様\n\n契約書のご署名を確認しました。ありがとうございます。これからよろしくお願いします。\n\n下のリンクから、公式 LINE を友だち追加してください。ふだんのご連絡と、ツアー当日のご連絡に使います。\n' + line + '\n\nこのリンクは、署名が終わったガイドの方だけにお送りしています。ほかの方には渡さないでください。\n\n当日のお願いと急ぎの電話番号は、ガイドマニュアルにあります。このメールアドレスでログインすると見られます。\n' + url + '#/manual\n\n次は、口座の登録です。終わると、シフトを登録できます。\n' + url + '#/start\n\nOkaeri Trip' };
   }
 
   function contractMail(g, url, until) {

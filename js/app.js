@@ -57,7 +57,7 @@
     $("#nav").innerHTML = (ok ? ["start", "pay", "jobs"] : ["start", "about", "jobs"]).map(k => `<a href="${k === "jobs" && !ok ? "#tours" : "#/" + k}"${cur === k ? ' aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg><span>${t("nav." + k)}</span></a>`).join("");
     const d = $("#demo"); d.hidden = !API.demo;
     if (API.demo) { d.innerHTML = `<div class="wrap"><p>${t("demo")}</p><span>${S.me && S.me.step !== "no" ? `<button type="button" id="dGo">${t("demo." + S.me.step)}</button>` : ""}${cur === "admin" ? "" : `<a href="#/admin">${t("demo.admin")}</a>`}<button type="button" id="dRe">${t("demo.reset")}</button></span></div>`;
-      if ($("#dGo")) $("#dGo").onclick = async () => { const was = S.me.step; API.advance(S.token); await refresh(); P.leaveAdmin(); if (cur !== "admin") location.hash = was === "ok" ? "#/jobs/next" : S.me.step === "ok" ? "#/jobs" : "#/start"; route(); }; $("#dRe").onclick = async () => { API.reset(); logout(); await refresh(); location.hash = "#/jobs"; route(); }; }
+      if ($("#dGo")) $("#dGo").onclick = async () => { const was = S.me.step; API.advance(S.token); await refresh(); P.leaveAdmin(); if (cur !== "admin") location.hash = was === "ok" ? "#/jobs/next" : "#/start"; route(); }; $("#dRe").onclick = async () => { API.reset(); logout(); await refresh(); location.hash = "#/jobs"; route(); }; }
     const b = $("#ctbar"), wait = !!S.me && S.me.step === "contract" && S.me.contract === "署名待ち" && !["contract", "start", "admin"].includes(cur); b.hidden = !wait;
     if (wait) b.innerHTML = `<div class="wrap"><p>${t("ct.bar")}</p><a class="btn" href="#/contract">${t("ct.open")}</a></div>`;
     $("#foot").innerHTML = `<div class="wrap"><p><a href="${CONFIG.SITE}">okaeritrip.com</a><a href="${CONFIG.INSTAGRAM_URL}">Instagram</a><a href="#/about">${t("nav.about")}</a><a href="#/privacy">${t("pr.h")}</a></p>
@@ -178,7 +178,7 @@
     const one = (k, l, ex) => `<div class="field one" data-k="${k}"><label><input type="checkbox" name="${k}"${d[k] ? " checked" : ""}><span>${t(l)}</span></label>${ex || ""}<p class="err" id="${k}e"></p></div>`;
     const had = S.me && S.me.proof, pf = `<div class="field" data-k="proof" id="proofF"${d.experience === "pro" ? "" : " hidden"}><b>${t("p.proof")}</b><p class="help" id="proofh">${t("p.proofh")}</p>${proof ? `<img class="card" src="${proof}" alt="${t("p.proof")}">` : had ? `<p class="fine">${t("p.proofok")}</p>` : ""}<p><input class="vh" id="proof" type="file" accept="image/*" aria-describedby="proofh proofe"><label class="btn line" for="proof">${t(proof || had ? "p.proofre" : "p.proofgo")}</label></p><p class="err" id="proofe"></p></div>`;
     main.innerHTML = `<div class="wrap narrow"><p class="step"><a href="#/start">${t("s.h")}</a></p><h1>${t("p.h")}</h1><p class="lead">${t(S.me ? "p.pedit" : "p.p")}</p>
-      <form id="pf" novalidate data-lang="${S.lang}" data-who="${esc(S.token || "")}">${text("name", "text", "name")}${text("email", "email", "email", S.me ? t("p.same") : t("p.emailh"), 0, !!S.me)}${text("station", "text", "off")}
+      <form id="pf" novalidate data-lang="${S.lang}" data-who="${esc(S.token || "")}">${text("name", "text", "name", t("p.nameh"))}${text("email", "email", "email", S.me ? t("p.same") : t("p.emailh"), 0, !!S.me)}${text("station", "text", "off")}
       ${radio("age", "p.age", [["20+", "p.a20"], ["18-19", "p.a18"]], t("p.ageh"))}${radio("english", "p.english", [["basic", "p.en0"], ["daily", "p.en1"], ["work", "p.en2"], ["native", "p.en3"]], t("p.englishh"))}${text("languages", "text", "off", "", 1)}${radio("experience", "p.exp", [["none", "p.x1"], ["some", "p.x2"], ["pro", "p.x3"]])}${pf}
       ${radio("camera", "p.camera", [["none", "p.cam1"], ["phone", "p.cam2"], ["pro", "p.cam3"]], t("p.camerah"))}
       ${multi("tours", "p.tours", Object.keys(Core.TOURS).map(k => [k, L(T(k))]))}${multi("times", "p.times", ["wd_day", "wd_night", "we_day", "we_night"].map(k => [k, t("p." + k)]))}
@@ -213,7 +213,7 @@
       <h2>${t("a.rank")}</h2><p>${t("a.rankp")}</p><ul class="ranks">${t("a.r").map(r => `<li><i style="background:${RC[r[0]]}"></i><b>${rankName(r[0])}</b><span>${r[1]}</span><strong>${r[2]}<small>${t("a.yen")}</small></strong></li>`).join("")}</ul>
       <h2>${t("a.plus")}</h2><dl class="plus">${t("a.pl").map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join("")}</dl><p class="fine">${t("a.ex")}</p>
       <h2>${t("a.steps")}</h2><ol class="steps">${t("a.s").map(r => `<li><b>${r[0]}</b><span>${r[1]}</span></li>`).join("")}</ol>
-      <h2>${t("a.faq")}</h2>${t("a.q").map(r => `<details><summary>${r[0]}</summary><p>${r[1]}</p></details>`).join("")}<p><a href="#faq">${t("a.more")}</a></p>${operator()}<p class="acts left"><a class="btn" href="#/${P.step() === "ok" ? "jobs" : "start"}">${t(P.step() === "ok" ? "a.cta" : "s.begin")}</a></p></div>`;
+      <h2>${t("a.faq")}</h2>${t("a.q").map(r => `<details><summary>${r[0]}</summary><p>${r[1]}</p></details>`).join("")}<p><a href="#faq">${t("a.more")}</a></p>${operator()}<p class="acts left"><a class="btn" href="#/start">${t(P.step() === "ok" ? "s.see" : "s.begin")}</a></p></div>`;
   }
   function pagePrivacy() { main.innerHTML = `<div class="wrap narrow"><h1>${t("pr.h")}</h1><ul class="dots">${t("pr.b").map(x => `<li>${x}</li>`).join("")}</ul>${operator()}</div>`; }
   function pageLogin() {
@@ -304,7 +304,7 @@
           if (!x.ok) { $("#cce", d).textContent = errText(x.error); return i.focus(); }
           logout(); S.slots = null; S.token = x.data.token; store.set("token", S.token); // 前の人の情報と入力の途中を、先に全部消す
           await refresh();
-          dlg.close(); location.hash = S.back || (S.me && S.me.step === "video" && next) || (S.me && S.me.step !== "ok" ? "#/start" : "#/jobs"); toast(done(x)); }); }; });
+          dlg.close(); location.hash = S.back || (S.me && S.me.step === "video" && next) || (S.me && (S.me.step !== "ok" || !S.me.shift || !S.me.shift.days) ? "#/start" : "#/jobs"); toast(done(x)); }); }; });
   }
 
   const P = makeSteps({ profileFacts: () => profileFacts(), logout: () => logout(), joined: () => toManual() ? `${lineBtn() ? `<h2>${t("n.lineh")}</h2><p>${t("n.linep")}</p><p class="acts left">${lineBtn()}</p>` : ""}${toManual()}` : "", $, $$, S, RC, rankName, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail, close: () => dlg.close(), open: () => dlg.open, ready: () => route.ready });
