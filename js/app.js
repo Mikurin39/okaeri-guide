@@ -162,10 +162,10 @@
   }
 
   /* ---------- プロフィール ---------- */
-  const EN = { basic: "p.en0", daily: "p.en1", work: "p.en2", native: "p.en3" }, EX = { none: "p.x1", some: "p.x2", pro: "p.x3" }, CAM = { none: "p.cam1", phone: "p.cam2", pro: "p.cam3" };
+  const EN = { basic: "p.en0", daily: "p.en1", work: "p.en2", native: "p.en3" }, EX = { none: "p.x1", some: "p.x2", pro: "p.x3" };
   // 登録の進み具合の「プロフィール」を開くと出る中身
   function profileFacts() {
-    const p = S.me.profile, list = [["p.name", p.name], ["p.rank", esc(rankName(S.me.rank)) + (S.me.step === "ok" ? ` <a href="#/pay">${t("k.see")}</a>` : ""), 1], ["p.email", p.email], ["p.station", p.station], ["p.age", t(p.age === "20+" ? "p.a20" : "p.a18")], ["p.english", EN[p.english] ? t(EN[p.english]) : ""], ["p.langs", p.languages], ["p.exp", EX[p.experience] ? t(EX[p.experience]) : ""], ["p.proof", p.experience === "pro" ? t(S.me.proof ? "p.proofok" : "p.proofno") : ""], ["p.camf", CAM[p.camera] ? t(CAM[p.camera]) : t("p.camno")], ["p.tours", p.tours.map(k => L(T(k))).join(S.lang === "ja" ? "、" : ", ")], ["p.times", p.times.map(k => t("p." + k)).join(S.lang === "ja" ? "、" : ", ")], ["p.note", p.note]].filter(r => r[1]);
+    const p = S.me.profile, list = [["p.name", p.name], ["p.rank", esc(rankName(S.me.rank)) + (S.me.step === "ok" ? ` <a href="#/pay">${t("k.see")}</a>` : ""), 1], ["p.email", p.email], ["p.station", p.station], ["p.age", t(p.age === "20+" ? "p.a20" : "p.a18")], ["p.english", EN[p.english] ? t(EN[p.english]) : ""], ["p.langs", p.languages], ["p.exp", EX[p.experience] ? t(EX[p.experience]) : ""], ["p.proof", p.experience === "pro" ? t(S.me.proof ? "p.proofok" : "p.proofno") : ""], ["p.camf", [].concat(p.camera || []).filter(k => k === "slr" || k === "photo").map(k => t("p.cam_" + k)).join(S.lang === "ja" ? "、" : ", ")], ["p.tours", p.tours.map(k => L(T(k))).join(S.lang === "ja" ? "、" : ", ")], ["p.times", p.times.map(k => t("p." + k)).join(S.lang === "ja" ? "、" : ", ")], ["p.note", p.note]].filter(r => r[1]);
     return `<dl class="facts">${list.map(r => `<div><dt>${t(r[0])}</dt><dd>${r[2] ? r[1] : esc(r[1])}</dd></div>`).join("")}</dl>`;
   }
   let proof = "", proofN = 0; // 経験の証明の写真。この画面の中だけで持ち、端末には残さない。proofN は、選び直したときに古い読み込みを捨てるための番号
@@ -180,13 +180,13 @@
     main.innerHTML = `<div class="wrap narrow"><p class="step"><a href="#/start">${t("s.h")}</a></p><h1>${t("p.h")}</h1><p class="lead">${t(S.me ? "p.pedit" : "p.p")}</p>
       <form id="pf" novalidate data-lang="${S.lang}" data-who="${esc(S.token || "")}">${text("name", "text", "name", t("p.nameh"))}${text("email", "email", "email", S.me ? t("p.same") : t("p.emailh"), 0, !!S.me)}${text("station", "text", "off")}
       ${radio("age", "p.age", [["20+", "p.a20"], ["18-19", "p.a18"]], t("p.ageh"))}${radio("english", "p.english", [["basic", "p.en0"], ["daily", "p.en1"], ["work", "p.en2"], ["native", "p.en3"]], t("p.englishh"))}${text("languages", "text", "off", "", 1)}${radio("experience", "p.exp", [["none", "p.x1"], ["some", "p.x2"], ["pro", "p.x3"]])}${pf}
-      ${radio("camera", "p.camera", [["none", "p.cam1"], ["phone", "p.cam2"], ["pro", "p.cam3"]], t("p.camerah"))}
+      ${multi("camera", "p.camera", ["slr", "photo"].map(k => [k, t("p.cam_" + k)]))}
       ${multi("tours", "p.tours", Object.keys(Core.TOURS).map(k => [k, L(T(k))]))}${multi("times", "p.times", ["wd_day", "wd_night", "we_day", "we_night"].map(k => [k, t("p." + k)]))}
       <div class="field"><label for="note">${t("p.note")} <small>${t("p.opt")}</small></label><textarea id="note" name="note" rows="4" maxlength="600">${esc(d.note)}</textarea></div>
       ${S.me ? "" : one("canWork", "p.work") + one("privacy", "p.priv", `<a class="sub" href="#/privacy">${t("p.privl")}</a>`)}
       <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
       <button class="btn">${t(S.me ? "p.upd" : "p.save")}</button>${S.me ? ` <a class="text" href="#/start">${t("ap.n")}</a>` : ""}</form>${S.me ? "" : `<p class="alt"><a href="#/login">${t("gate.have")}</a></p>`}</div>`;
-    const f = $("#pf"), read = () => { const x = new FormData(f), o = {}; ["name", "email", "station", "age", "english", "languages", "experience", "camera", "note"].forEach(k => o[k] = x.get(k) || ""); o.tours = x.getAll("tours"); o.times = x.getAll("times"); o.canWork = S.me ? true : f.canWork.checked; o.privacy = S.me ? true : f.privacy.checked; o.lang = S.lang; return o; };
+    const f = $("#pf"), read = () => { const x = new FormData(f), o = {}; ["name", "email", "station", "age", "english", "languages", "experience", "note"].forEach(k => o[k] = x.get(k) || ""); o.tours = x.getAll("tours"); o.times = x.getAll("times"); o.camera = x.getAll("camera"); o.canWork = S.me ? true : f.canWork.checked; o.privacy = S.me ? true : f.privacy.checked; o.lang = S.lang; return o; };
     const keep = () => { if (!S.me) store.set("draft", read()); };
     f.oninput = f.onchange = () => { keep(); $("#proofF").hidden = read().experience !== "pro"; };
     // 写真を選んでも、フォームは描き直さない（入力中の内容を残す）

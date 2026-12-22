@@ -77,6 +77,8 @@ var Core = (function () {
     if (EXPIRING.test(m[1].split(':')[0])) return 'video_expires';
     return '';
   }
+  // 写真について付けたチェック（任意）。slr＝一眼レフを持っている、photo＝フォトツアーのガイドにも興味がある
+  function cams(v) { return (Array.isArray(v) ? v : String(v || '').split(',')).filter(function (k, i, a) { return ['slr', 'photo'].indexOf(k) >= 0 && a.indexOf(k) === i; }); }
   function checkProfile(p) {
     p = p || {};
     var o = {
@@ -85,13 +87,13 @@ var Core = (function () {
       english: ['basic', 'daily', 'work', 'native'].indexOf(p.english) >= 0 ? p.english : '',
       languages: clean(p.languages, 120),
       experience: ['none', 'some', 'pro'].indexOf(p.experience) >= 0 ? p.experience : '',
-      camera: ['none', 'phone', 'pro'].indexOf(p.camera) >= 0 ? p.camera : '',
+      camera: cams(p.camera),
       tours: (Array.isArray(p.tours) ? p.tours : []).filter(function (t) { return Object.prototype.hasOwnProperty.call(TOURS, t); }),
       times: (Array.isArray(p.times) ? p.times : []).filter(function (t) { return ['wd_day', 'wd_night', 'we_day', 'we_night'].indexOf(t) >= 0; }),
       note: clean(p.note, 600), canWork: p.canWork === true, privacy: p.privacy === true, lang: p.lang === 'en' ? 'en' : 'ja'
     };
     var bad = [];
-    ['name', 'station', 'age', 'english', 'experience', 'camera'].forEach(function (k) { if (!o[k]) bad.push(k); });
+    ['name', 'station', 'age', 'english', 'experience'].forEach(function (k) { if (!o[k]) bad.push(k); });
     if (!EMAIL.test(o.email)) bad.push('email');
     if (!o.canWork) bad.push('canWork');
     if (!o.privacy) bad.push('privacy');
@@ -432,7 +434,18 @@ var Core = (function () {
   }
 
   /* ---- 運営の画面。OWNER_EMAIL に届く番号でだけ入れる。口座番号はここには出さない ---- */
-  function admin(ctx, p) { var k = clean(p.admin, 80); if (k.length < 20 || ctx.cache.get('adm:' + k) !== '1') fail('admin'); }
+  // 番号で入った端末は、30日のあいだ覚えておく（ctx.adm）。見本では、開いているあいだだけ
+  var ADMIN_DAYS = 30;
+  function admin(ctx, p) { var k = clean(p.admin, 80); if (k.length < 20 || !(ctx.adm ? ctx.adm.has(k) : ctx.cache.get('adm:' + k) === '1')) fail('admin'); }
+  // このサイトから送られた動画の番号。リンクで届いた動画は空（ほかの人のファイルの番号を入れても読めないように）
+  function sentVideo(g) { var id = String(g.videoFile || ''); return /^[\w-]{10,}$/.test(id) && String(g.video).indexOf('/file/d/' + id + '/') >= 0 ? id : ''; }
+  // 動画をドライブから少しずつ読む。電波の弱いスマホでも1回の返事が時間内に届くよう、送るときより小さく分ける
+  function videoPart(ctx, g, offset, limit) {
+    var id = sentVideo(g), at = Math.max(0, Math.floor(+offset) || 0); if (!id) fail('no_video');
+    var k = limit + ':' + g.token + ':' + Math.floor(ctx.now.getTime() / 3600000), n = +(ctx.cache.get(k) || 0); if (n >= 400) fail('busy'); ctx.cache.put(k, String(n + 1), 3600);
+    var r = ctx.files.read(id, at, 3 * 1024 * 1024); if (!r) fail('no_video');
+    return { size: r.size, type: r.type, next: at + r.len, data: r.data };
+  }
   function say(m) { var e = new Error(m); e.code = 'say:' + m; throw e; }
   function pick(ctx, p) { var g = ctx.db.guides().filter(function (x) { return x.gid === String(p.gid) && x.gid; })[0]; return g || say('ガイドの行が見つかりません。'); }
   function mailOr(ctx, to, m, undo) { if (ctx.mail(to, m.subject, m.body) === false) { undo(); say('メールを送れなかったので、元に戻しました。'); } }
@@ -446,7 +459,10 @@ var Core = (function () {
       if (ctx.mail(ctx.ownerEmail, '【Okaeri Trip】運営の画面の番号：' + n, '運営の画面に入る番号は ' + n + ' です。15分以内に入れてください。\n心当たりがなければ、そのままにしてください。だれにも教えないでください。') === false) { ctx.cache.remove('wait:admin'); fail('mail'); }
       return { ok: true };
     },
-    adminLogin: function (ctx, p) { checkCode(ctx, 'admin', p.code); var k = ctx.uuid() + ctx.uuid(); ctx.cache.put('adm:' + k, '1', 21600); return { admin: k }; },
+    adminLogin: function (ctx, p) { checkCode(ctx, 'admin', p.code); var k = ctx.uuid() + ctx.uuid(); if (ctx.adm) ctx.adm.add(k, ctx.now.getTime() + ADMIN_DAYS * 86400000); else ctx.cache.put('adm:' + k, '1', 21600); return { admin: k }; },
+    adminLogout: function (ctx, p) { admin(ctx, p); var k = clean(p.admin, 80); if (ctx.adm) ctx.adm.remove(k); else ctx.cache.remove('adm:' + k); return { ok: true }; },
+    // 送られた動画を、運営の画面で見る。どの Google アカウントで開いていても見られるように、ここから渡す
+    adminVideo: function (ctx, p) { admin(ctx, p); return videoPart(ctx, pick(ctx, p), p.offset, 'va'); },
     adminList: function (ctx, p) {
       admin(ctx, p);
       var po = ctx.db.payouts(), today = jst(ctx.now).slice(0, 10), slots = slotsOf(ctx), names = {}, apps = ctx.db.apps(), marks = ctx.db.marks(), hist = ctx.db.hist(), all = ctx.db.guides(), since = jst(new Date(ctx.now.getTime() - 60 * 86400000)).slice(0, 10), until = jst(new Date(ctx.now.getTime() + 14 * 86400000)).slice(0, 10), st = {}; all.forEach(function (g) { names[g.token] = g.gid; if (g.status === '登録済み') st[g.token] = standing(g, apps, marks, hist, ctx.now); });
@@ -459,7 +475,7 @@ var Core = (function () {
           marks: marks.filter(function (m) { return m.state !== '取り消し'; }).map(function (m) { return { id: m.id, name: m.name, text: markText(m), kind: m.kind, excuse: !!m.excuse, memo: m.memo, date: normDate(m.date), used: !!decided(m, marks, hist) }; }).sort(function (a, b) { return b.date.localeCompare(a.date); }).slice(0, 60)
         },
         guides: all.map(function (g) { var q = po.filter(function (x) { return x.token === g.token; })[0];
-          return { gid: g.gid, name: g.name, created: g.created, status: g.status, rank: g.rank, contract: g.contract, video: g.video, station: g.station, age: g.age, english: g.english, languages: g.languages, experience: g.experience, camera: g.camera || '', proof: g.proof || '', refCode: refCode(g), note: g.note, step: stepOf(g, q), grow: stepOf(g, q) === 'ok' ? grow(g, apps, ctx.now) : null, pause: paused(g, ctx.now), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), back: st[g.token] && st[g.token].orig ? { to: st[g.token].orig, left: st[g.token].left } : null, payout: q ? { status: q.status, nation: q.nation, visa: q.visa, visaUntil: q.visaUntil, resident: q.resident, front: q.front, back: q.back, ver: q.updated } : null }; }).reverse(),
+          return { gid: g.gid, name: g.name, created: g.created, status: g.status, rank: g.rank, contract: g.contract, video: g.video, file: !!sentVideo(g), station: g.station, age: g.age, english: g.english, languages: g.languages, experience: g.experience, camera: cams(g.camera), proof: g.proof || '', refCode: refCode(g), note: g.note, step: stepOf(g, q), grow: stepOf(g, q) === 'ok' ? grow(g, apps, ctx.now) : null, pause: paused(g, ctx.now), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), back: st[g.token] && st[g.token].orig ? { to: st[g.token].orig, left: st[g.token].left } : null, payout: q ? { status: q.status, nation: q.nation, visa: q.visa, visaUntil: q.visaUntil, resident: q.resident, front: q.front, back: q.back, ver: q.updated } : null }; }).reverse(),
         apps: apps.filter(function (a) { return a.date >= today && ACTIVE.indexOf(a.status) >= 0; }).map(function (a) { return { id: a.id, gid: names[a.token], name: a.name, tour: a.tour, date: a.date, start: a.start, end: a.end, status: a.status, off: a.done === '中止' }; }).sort(function (a, b) { return (a.date + a.start).localeCompare(b.date + b.start); }),
         bookings: ctx.db.bookings().map(function (b) { b.tour = tourKey(b.tour); b.date = normDate(b.date); b.start = normTime(b.start); return b; }).filter(function (b) { return !b.date || b.date >= today || b.status === '要確認'; }).map(function (b) {
           var id = b.tour && b.date ? normSlot({ tour: b.tour, date: b.date, start: b.start }) : null, sl = id && slots.filter(function (s) { return s.id === id.id; })[0];
@@ -656,14 +672,7 @@ var Core = (function () {
       u.file = r.id; ctx.cache.put('up:' + g.token, JSON.stringify(u), 21600); return end();
     },
     // 送った動画を、本人が見る。ドライブから少しずつ受け取る
-    videoGet: function (ctx, p) {
-      // リンクで送った人が、ほかの人のファイルの番号を入れても読めないように、送った動画の番号だけを使う
-      var g = guideBy(ctx, p.token), id = String(g.videoFile || ''), at = Math.max(0, Math.floor(+p.offset) || 0);
-      if (!/^[\w-]{10,}$/.test(id) || String(g.video).indexOf('/file/d/' + id + '/') < 0) fail('no_video');
-      var k = 'vg:' + g.token + ':' + Math.floor(ctx.now.getTime() / 3600000), n = +(ctx.cache.get(k) || 0); if (n >= 400) fail('busy'); ctx.cache.put(k, String(n + 1), 3600);
-      var r = ctx.files.read(id, at, 3 * 1024 * 1024); if (!r) fail('no_video'); // 電波の弱いスマホでも1回の返事が時間内に届くよう、送るときより小さく分ける
-      return { size: r.size, type: r.type, next: at + r.len, data: r.data };
-    },
+    videoGet: function (ctx, p) { return videoPart(ctx, guideBy(ctx, p.token), p.offset, 'vg'); },
     // うまく送れない人のために、リンクでも受け取る
     videoLink: function (ctx, p) {
       var g = guideBy(ctx, p.token), v = videoProblem(p.video);
@@ -817,8 +826,8 @@ var Core = (function () {
 
   // 署名が確かめられた人に送る。公式 LINE の URL を出すメールは、これだけ
   function welcomeMail(g, url, line) {
-    if (g.lang === 'en') return { subject: 'Okaeri Trip: add us on LINE', body: 'Hi ' + g.name + ',\n\nYour agreement is signed. Thank you, and welcome to the team.\n\nPlease add our official LINE account. We use it for day-to-day messages and on tour days.\n' + line + '\n\nThis link is for guides who have signed. Please do not share it.\n\nThe guide manual (in Japanese), with the urgent phone number, is here. Log in with this email address to read it.\n' + url + '#/manual\n\nNext, register your bank details on the site. Then you can add your shifts.\n' + url + '#/start\n\nOkaeri Trip' };
-    return { subject: '【Okaeri Trip】公式 LINE のご案内', body: g.name + ' 様\n\n契約書のご署名を確認しました。ありがとうございます。これからよろしくお願いします。\n\n下のリンクから、公式 LINE を友だち追加してください。ふだんのご連絡と、ツアー当日のご連絡に使います。\n' + line + '\n\nこのリンクは、署名が終わったガイドの方だけにお送りしています。ほかの方には渡さないでください。\n\n当日のお願いと急ぎの電話番号は、ガイドマニュアルにあります。このメールアドレスでログインすると見られます。\n' + url + '#/manual\n\n次は、口座の登録です。終わると、シフトを登録できます。\n' + url + '#/start\n\nOkaeri Trip' };
+    if (g.lang === 'en') return { subject: 'Okaeri Trip: add us on LINE and register your bank details', body: 'Hi ' + g.name + ',\n\nYour agreement is signed. Thank you, and welcome to the team.\n\nThere are two things to do next.\n\n1. Add our official LINE account\nWe use it for job news and for messages on tour days.\n' + line + '\nThis link is for guides who have signed. Please do not share it.\n\n2. Register your bank details\nPlease use the link below. Once this is done, you can add your shifts.\n' + url + '#/start\n\nOkaeri Trip' };
+    return { subject: '【Okaeri Trip】公式 LINE の追加と口座登録のお願い', body: g.name + ' 様\n\n契約書のご署名を確認しました。ありがとうございます。これからよろしくお願いします。\n\nお願いしたいことが2つあります。\n\n1. 公式 LINE を友だち追加してください\n案件のお知らせや、ツアー当日のご連絡に使います。\n' + line + '\nこのリンクは、署名が終わったガイドの方だけにお送りしています。ほかの方には渡さないでください。\n\n2. 口座を登録してください\n下のリンクからお願いします。終わると、シフトを登録できます。\n' + url + '#/start\n\nOkaeri Trip' };
   }
 
   function contractMail(g, url, until) {
