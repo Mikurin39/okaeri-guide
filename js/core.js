@@ -753,7 +753,7 @@ var Core = (function () {
       var apps = live ? ctx.db.apps() : [], marks = live ? ctx.db.marks() : [], st = standing(g, apps, marks, live ? ctx.db.hist() : [], ctx.now), today = jst(ctx.now).slice(0, 10);
       return {
         profile: profile, proof: !!g.proof, refCode: refCode(g), video: g.video ? (g.videoFile ? 'file' : /^https:\/\/drive\.google\.com\/file\//.test(g.video) ? 'sent' : g.video) : '', status: g.status, step: stepOf(g, po), payout: maskPayout(po), rank: rankOn(g, today), nextRank: g.nextRank || '', nextFrom: normDate(g.nextFrom), pause: paused(g, ctx.now), grow: stepOf(g, po) === 'ok' ? grow(Object.assign({}, g, { rank: rankOn(g, today) }), apps, ctx.now) : null, back: st.orig ? { to: st.orig, left: st.left } : null, contract: g.contract === '署名済み' || (g.contract === '署名待ち' && g.signToken) ? g.contract : '未',
-        line: member(g) ? (ctx.lineUrl || '') : '',
+        line: member(g) ? (ctx.lineUrl || '') : '', lineOk: !!g.lineAt, // lineOk＝フォームの答えを運営が照らし合わせた人
         shift: stepOf(g, po) === 'ok' ? shiftOf(ctx, g) : null,
         apps: apps.filter(function (a) { return a.token === g.token; }).map(function (a) {
           var s = { id: a.slotId, tour: a.tour, date: a.date, start: a.start, end: a.end, guests: parseInt(a.guests, 10) || (slots[a.slotId] || {}).guests || 0 };
@@ -833,8 +833,8 @@ var Core = (function () {
     return apps.some(function (x) { return x.id !== a.id && x.token === a.token && on(x) && overlap(x, slot); }) ? 'overlap' : '';
   }
   function passMail(g, url) {
-    if (g.lang === 'en') return { subject: 'Okaeri Trip: you passed the video check', body: 'Hi ' + g.name + ',\n\nThank you for your video. You passed our video check.\n\nNext is your freelance agreement. We will email you when it is ready to sign on the site. Once you have signed, we will send you our official LINE link. After that, register your bank details and you can add your shifts.\nWe have only just started running tours, so there may be few jobs at first. We will give you a script for each tour before the day.\n\nOkaeri Trip' };
-    return { subject: '【Okaeri Trip】動画の合格のお知らせ', body: g.name + ' 様\n\n動画をお送りいただき、ありがとうございました。動画は合格です。\n\n次は、業務委託契約書です。サイトの「契約書」のページにお出しします。用意ができたらメールでお知らせしますので、電子でご署名をお願いします。ご署名を確認できたら、公式 LINE の友だち追加リンクをお送りします。そのあと口座を登録すると、シフトを登録できます。\nツアーは始めたばかりのため、案件が少ない時期があります。担当が決まったら、ツアーごとの台本をお渡しします。\n\nOkaeri Trip' };
+    if (g.lang === 'en') return { subject: 'Okaeri Trip: you passed the video check', body: 'Hi ' + g.name + ',\n\nThank you for your video. You passed our video check.\n\nNext is your freelance agreement. We will email you when it is ready to sign on the site.\n\nOkaeri Trip' };
+    return { subject: '【Okaeri Trip】動画の合格のお知らせ', body: g.name + ' 様\n\n動画をお送りいただき、ありがとうございました。動画テストは合格です。\n\n次は、業務委託契約書です。サイトの「契約書」のページにお出しします。用意ができたらメールでお知らせしますので、電子でご署名をお願いします。\n\nOkaeri Trip' };
   }
 
   // 署名が確かめられた人に送る。公式 LINE の URL を出すメールは、これだけ

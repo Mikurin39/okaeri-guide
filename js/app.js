@@ -347,12 +347,12 @@
           if (dlg.open) dlg.close(); location.hash = S.back || (S.me && S.me.step === "video" && next) || (S.me && (S.me.step !== "ok" || !S.me.shift || !S.me.shift.days) ? "#/start" : "#/jobs"); toast(done(x)); }); }; });
   }
 
-  const P = makeSteps({ profileFacts: () => profileFacts(), logout: () => logout(), joined: () => toManual() ? lineBox() + toManual() : "", sync, contract: v => { if (v && !ct) { ct = v; ctKey(); } return readable(ct) ? ct : null; }, $, $$, S, RC, rankName, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail, close: () => dlg.close(), open: () => dlg.open, ready: () => route.ready });
+  const P = makeSteps({ profileFacts: () => profileFacts(), logout: () => logout(), joined: () => toManual(), line: main1 => lineBox(main1 ? "main" : "sub"), sync, contract: v => { if (v && !ct) { ct = v; ctKey(); } return readable(ct) ? ct : null; }, $, $$, S, RC, rankName, t, esc, call, refresh, route, busy, toast, errText, dialog, main, money, day, span, T, L, mail, close: () => dlg.close(), open: () => dlg.open, ready: () => route.ready });
   const H = makeHelp({ S, esc, call, busy, main });
   const M = makeManual({ S, store, t, esc, call, main, errText });
-  const lineBtn = () => S.me && /^https:\/\//.test(S.me.line) ? `<a class="btn line" href="${esc(S.me.line)}" >${t("n.line")}</a>` : ""; // URL は、署名が確かめられた人にだけ受け口から届く
+  const lineBtn = main1 => S.me && /^https:\/\//.test(S.me.line) ? `<a class="btn${main1 ? "" : " line"}" href="${esc(S.me.line)}" >${t("n.line")}</a>` : ""; // URL は、署名が確かめられた人にだけ受け口から届く
   // 同じ画面で開く。別のタブにすると、iPhone で LINE が開かないことがある。開けない人のために ID も見せる
-  const lineBox = () => { const b = lineBtn(), id = b && (decodeURIComponent(S.me.line).match(/@[a-z0-9]+/i) || [""])[0]; return b ? `<h2>${t("n.lineh")}</h2><p>${t("n.linep")}</p><p class="acts left">${b}</p>${id ? `<p class="fine">${t("n.lineid", { id: "<b>" + esc(id) + "</b>" })}</p>` : ""}` : ""; };
+  const lineBox = step => { const b = lineBtn(step === "main"), id = b && (decodeURIComponent(S.me.line).match(/@[a-z0-9]+/i) || [""])[0]; return b ? `${step ? `<p><strong>${t("n.lineh")}</strong></p>` : `<h2>${t("n.lineh")}</h2>`}<p>${t("n.linep")}</p><p class="acts left">${b}</p>${id ? `<p class="fine">${t("n.lineid", { id: "<b>" + esc(id) + "</b>" })}</p>` : ""}` : ""; };
   const toManual = () => S.me && S.me.status === "登録済み" && S.me.contract === "署名済み" ? `<p class="tomn"><a href="#/manual">${t("mn.h")}</a><span>${t("mn.sub")}</span></p>` : "";
   const jobsTop = () => { pageJobs(""); H.add(); }; // よくある質問とお問い合わせは、案件の一覧の下に出す
   async function route(stay) {

@@ -6,9 +6,9 @@ window.makeSteps = function (o) {
 
   /* ---------- 進み具合 ---------- */
   const step = () => S.me ? S.me.step : "new";
-  const AT = { "new": 0, video: 1, review: 1, contract: 2, payout: 3, check: 3, ok: 4, no: 1 };
+  const AT = { "new": 0, video: 1, review: 1, contract: 2, payout: 3, check: 3, ok: 5, no: 1 };
   const LINK = { "new": "#/profile", video: "#/video", contract: "#/contract", payout: "#/payout" };
-  const KEYS = ["profile", "video", "contract", "payout", "jobs"], opened = new Set(); // 開いている段。描き直しても閉じないように覚えておく
+  const KEYS = ["profile", "video", "contract", "payout", "line", "jobs"], opened = new Set(); // 開いている段。描き直しても閉じないように覚えておく
   const applied = () => S.me ? S.me.apps.filter(a => a.status !== "取り消し") : [];
   // 段をタップしたときに広がる中身。入れたもの・送ったものを、あとから見て直せる
   function more(k) {
@@ -36,14 +36,26 @@ window.makeSteps = function (o) {
     }
     return "";
   }
+  // LINE のフォームまで終わったか。運営が答えを照らし合わせた人か、本人が「終わった」を押した人（この端末に覚える）
+  const lineKey = () => "og_line_" + ((S.me && S.me.refCode) || "");
+  const lineDone = () => { if (!S.me) return false; if (S.me.lineOk) return true; try { return !!localStorage.getItem(lineKey()); } catch (e) { return lineMem === lineKey(); } }; let lineMem = "";
+  const allDone = () => step() === "ok" && lineDone() && !!(S.me.shift && S.me.shift.days > 0);
+  // LINE は、署名が終わった人にだけ開く。口座の確認を待つあいだも進められる
+  function lineStep(i) {
+    const box = o.line(step() !== "payout" && !lineDone()), st = !box ? "lock" : lineDone() ? "done" : "now";
+    const head = `<i aria-hidden="true">${st === "done" ? "✓" : i + 1}</i><div><b>${t("s.line")}</b>${st === "now" ? "" : `<span>${t(st === "done" ? "s.linedone" : S.me && S.me.contract === "署名済み" ? "s.linewait" : "s.lock.line")}</span>`}</div>`;
+    if (st === "done") return `<li class="done"><details data-k="line"${opened.has("line") ? " open" : ""}><summary>${head}</summary><div class="more">${box}</div></details></li>`;
+    return `<li class="${st}"${st === "now" ? ' aria-current="step"' : ""}><div class="row">${head}</div>${st === "now" ? `<div class="more">${box}<p class="acts left"><button type="button" class="btn line" id="linemark">${t("s.linemark")}</button></p></div>` : ""}</li>`;
+  }
   function list() {
     const at = AT[step()];
     return `<ol class="prog">${KEYS.map((k, i) => {
+      if (k === "line") return lineStep(i);
       let st = i < at ? "done" : i > at ? "lock" : "now"; const sh = (S.me && S.me.shift) || {}, url = /^https:\/\//.test(sh.url) ? sh.url : ""; if (k === "jobs" && st === "now" && url && sh.days > 0) st = "done"; // 1日でもシフトが入ったら終わり
       const ready = k === "contract" && S.me && S.me.contract !== "署名待ち";
       const now = { review: "s.review", check: "s.check", no: "s.no" }[step()] || (ready ? "s.ctwait" : k === "jobs" && !url ? (sh.off ? "s.shoff" : "s.shwait") : "");
       const text = st === "done" ? t(k === "jobs" ? "s.applied" : "s.done") : st === "lock" ? t("s.lock." + k) : now ? t(now) : t("s.now." + k);
-      const go = k === "jobs" && url && st !== "lock" ? `<a class="${st === "now" ? "btn" : "go2"}" href="${esc(url)}" target="_blank" rel="noopener">${t(st === "now" ? "s.go.jobs" : "s.shre")}</a>` : st === "now" && !now ? `<a class="btn" href="${LINK[step()]}">${t("s.go." + k)}</a>` : st === "now" && step() === "review" ? `<a class="go2" href="#/video">${t("s.again")}</a>` : "";
+      const go = k === "jobs" && url && st !== "lock" ? `<a class="${st === "now" ? "btn" : "go2"}" href="${esc(url)}&from=guide">${t(st === "now" ? "s.go.jobs" : "s.shre")}</a>` : st === "now" && !now ? `<a class="btn" href="${LINK[step()]}">${t("s.go." + k)}</a>` : st === "now" && step() === "review" ? `<a class="go2" href="#/video">${t("s.again")}</a>` : "";
       const head = `<i aria-hidden="true">${st === "done" ? "✓" : i + 1}</i><div><b>${t("s." + k)}</b><span>${text}</span></div>`, body = st === "lock" ? "" : more(k);
       return `<li class="${st}"${st === "now" ? ' aria-current="step"' : ""}>${body ? `<details data-k="${k}"${opened.has(k) ? " open" : ""}><summary>${head}</summary><div class="more">${body}</div></details>` : `<div class="row">${head}</div>`}${go ? `<div class="act">${go}</div>` : ""}</li>`; }).join("")}</ol>`;
   }
@@ -83,12 +95,14 @@ window.makeSteps = function (o) {
   function bindList() {
     $$(".prog details").forEach(d => d.ontoggle = () => { const k = d.dataset.k; d.open ? opened.add(k) : opened.delete(k); if (d.open && k === "contract") loadDoc(); });
     if ($("#docbox") && opened.has("contract")) loadDoc();
+    const lm = $("#linemark"); if (lm) lm.onclick = () => { lineMem = lineKey(); try { localStorage.setItem(lineKey(), "1"); } catch (e) {} route(true); toast(t("s.lineok")); };
     const pl = $("#vplay"); if (pl) pl.onclick = () => busy(pl, playVideo);
     const f = $("#docfull"); if (f) f.onclick = () => dialog(`<div class="full"><h2 id="dlgH">${t("s.contract")}</h2><div class="doc" lang="${S.lang}">${doc ? (S.lang === "en" && doc.en_html ? doc.en_html : doc.ja_html) : `<p>${t("load")}</p>`}</div><div class="acts"><button type="button" class="btn line" data-x>${t("ct.padClose")}</button><a class="btn" href="#/contract">${t("s.ctsign")}</a></div></div>`, d => { d.classList.add("wide"); d.addEventListener("close", () => d.classList.remove("wide"), { once: true }); });
   }
   function pageStart() {
     const me = S.me;
-    main.innerHTML = `<div class="wrap narrow"><h1>${t("s.h")}</h1><p class="lead">${t(step() === "ok" ? "s.pok" : "s.p")}</p>${list()}${o.joined()}
+    if (location.hash === "#/start/saved") { history.replaceState(null, "", "#/start"); toast(t("s.shsaved")); } // シフトのページで保存して戻ってきたとき
+    main.innerHTML = `<div class="wrap narrow"><h1>${t("s.h")}</h1><p class="lead">${t(allDone() ? "s.pok" : "s.p")}</p>${list()}${o.joined()}
       <h2>${t("n.contact")}</h2><p>${t("n.contactp")}<br>${mail()}</p>${me ? `<p class="acts left"><button type="button" class="text" id="out">${t("p.out")}</button></p>` : `<p class="alt"><a href="#/login">${t("gate.have")}</a></p>`}</div>`;
     bindList();
     const out = $("#out"); if (out) out.onclick = () => { o.logout(); location.hash = "#/jobs"; toast(t("p.outok")); };
