@@ -114,3 +114,4 @@ dialog.wide{width:min(760px,calc(100vw - 16px));max-height:calc(100dvh - 16px);p
 
 /* 12/22 ランク名が長くなった（ゴールド・プラチナ・ブラック）。名前は1行に。薄いプラチナ色の丸にもふちを付ける */
 .ranks b{white-space:nowrap}.ranks i,.rank i{box-shadow:inset 0 0 0 1px rgba(0,0,0,.14)}
+.prog details{border:0;padding:0;margin:0}.prog .more b{display:inline;font-size:inherit}.prog .more strong{color:var(--ink)}
